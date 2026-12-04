@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session as DBSession, joinedload
 
 from app.auth import get_current_user
 from app.database import get_db
-from app.downloader import cleanup_session_media, download_and_update, get_session_progress, is_downloadable, media_path
+from app.downloader import delete_meme_media, download_and_update, ensure_media_row, get_session_progress, media_path
 from app.models import MediaCache, Meme, Session, SessionMeme, SessionStatus, SessionUser, SuperFavorite, User
 from app.schemas import SessionCreate, SessionDetail, SessionOut
 
@@ -141,17 +141,16 @@ def create_session(
         extra = url_count[str(meme.url)] - 1  # submitters beyond the first
         db.add(SessionMeme(session_id=session.id, meme_id=meme.id, position=idx, extra_count=extra))
 
-    # Schedule downloads for TikTok/Twitter memes in the background so they
-    # are ready (or close to it) by the time the session actually starts.
-    downloadable = [(meme.id, str(meme.url)) for meme in memes if is_downloadable(str(meme.url))]
-    for meme_id, _ in downloadable:
-        db.add(MediaCache(session_id=session.id, meme_id=meme_id, status="pending"))
+    # Memes are downloaded when they are added, so normally everything is
+    # already local by now. Cover the ones that predate that (or whose row was
+    # never created) so a session never starts with nothing to play.
+    missing = [m for m in memes if ensure_media_row(db, m)]
 
     db.commit()
     db.refresh(session)
 
-    for meme_id, url in downloadable:
-        background_tasks.add_task(download_and_update, session.id, meme_id, url)
+    for meme in missing:
+        background_tasks.add_task(download_and_update, meme.id, str(meme.url))
 
     return _session_to_out(session, len(memes))
 
@@ -317,8 +316,9 @@ def finish_session(
     session.status = SessionStatus.FINISHED
     db.commit()
 
-    # Clean up downloaded media files in the background
-    background_tasks.add_task(cleanup_session_media, session_id)
+    # A reviewed meme will never be shown again, so its download can go.
+    for meme_id in viewed_meme_ids:
+        background_tasks.add_task(delete_meme_media, meme_id)
 
     return get_session(session_id, db, current_user)
 
@@ -337,7 +337,8 @@ def delete_session(
         raise HTTPException(status_code=403, detail="Only the creator can delete a session")
     db.delete(session)
     db.commit()
-    background_tasks.add_task(cleanup_session_media, session_id)
+    # No media cleanup here: deleting a session returns its memes to the pool,
+    # and their downloads stay valid for whatever session picks them up next.
     return None
 
 
@@ -355,7 +356,12 @@ def get_media_status(
     session = _get_session_or_404(session_id, db)
     _assert_participant(session, current_user.id)
 
-    rows = db.query(MediaCache).filter(MediaCache.session_id == session_id).all()
+    rows = (
+        db.query(MediaCache)
+        .join(SessionMeme, SessionMeme.meme_id == MediaCache.meme_id)
+        .filter(SessionMeme.session_id == session_id)
+        .all()
+    )
     result: dict = {}
     for r in rows:
         entry: dict = {"status": r.status}
@@ -365,7 +371,7 @@ def get_media_status(
             except Exception:
                 pass
         result[str(r.meme_id)] = entry
-    progress = get_session_progress(session_id)
+    progress = get_session_progress([r.meme_id for r in rows])
     if progress:
         result["_progress"] = progress
     return result
@@ -402,13 +408,13 @@ def stream_media(
 
     cache = (
         db.query(MediaCache)
-        .filter_by(session_id=session_id, meme_id=meme_id)
+        .filter_by(meme_id=meme_id)
         .first()
     )
     if not cache or cache.status != "ready":
         raise HTTPException(status_code=404, detail="Media not ready")
 
-    path = media_path(session_id, meme_id)
+    path = media_path(meme_id)
     if not path.exists():
         raise HTTPException(status_code=404, detail="File not found")
 

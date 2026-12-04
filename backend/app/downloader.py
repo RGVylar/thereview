@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import logging
 import re
-import shutil
 import threading
 from pathlib import Path
+from collections.abc import Iterable
 from typing import TypedDict
 
 from app.database import SessionLocal
@@ -32,9 +32,9 @@ _DOWNLOADABLE = re.compile(
 # Max 6 concurrent yt-dlp downloads
 _DL_SEMAPHORE = threading.Semaphore(6)
 
-# In-memory progress: (session_id, meme_id) -> {downloaded, total, speed}
+# In-memory progress: meme_id -> {downloaded, total, speed}
 _progress_lock = threading.Lock()
-_download_progress: dict[tuple[int, int], dict] = {}
+_download_progress: dict[int, dict] = {}
 
 
 class SessionProgress(TypedDict):
@@ -44,10 +44,11 @@ class SessionProgress(TypedDict):
     active_count: int
 
 
-def get_session_progress(session_id: int) -> SessionProgress | None:
-    """Return aggregate download progress for all active downloads in a session."""
+def get_session_progress(meme_ids: Iterable[int]) -> SessionProgress | None:
+    """Return aggregate progress for whichever of *meme_ids* are downloading."""
     with _progress_lock:
-        relevant = {k: v for k, v in _download_progress.items() if k[0] == session_id}
+        wanted = set(meme_ids)
+        relevant = {k: v for k, v in _download_progress.items() if k in wanted}
     if not relevant:
         return None
     return SessionProgress(
@@ -58,8 +59,8 @@ def get_session_progress(session_id: int) -> SessionProgress | None:
     )
 
 
-def _make_progress_hook(session_id: int, meme_id: int):
-    key = (session_id, meme_id)
+def _make_progress_hook(meme_id: int):
+    key = meme_id
 
     def hook(d: dict) -> None:
         if d["status"] == "downloading":
@@ -80,22 +81,22 @@ def is_downloadable(url: str) -> bool:
     return bool(_DOWNLOADABLE.search(url))
 
 
-def media_path(session_id: int, meme_id: int) -> Path:
-    return MEDIA_ROOT / str(session_id) / f"{meme_id}.mp4"
+def media_path(meme_id: int) -> Path:
+    return MEDIA_ROOT / f"{meme_id}.mp4"
 
 
-def download_and_update(session_id: int, meme_id: int, url: str) -> None:
+def download_and_update(meme_id: int, url: str) -> None:
     """Download *url* and update MediaCache. Runs in a background thread."""
     from app.models import MediaCache
 
-    print(f"[DL] Starting download: session={session_id}, meme={meme_id}, url={url}")
+    print(f"[DL] Starting download: meme={meme_id}, url={url}")
 
-    out = media_path(session_id, meme_id)
+    out = media_path(meme_id)
     out.parent.mkdir(parents=True, exist_ok=True)
 
     db = SessionLocal()
     try:
-        cache = db.query(MediaCache).filter_by(session_id=session_id, meme_id=meme_id).first()
+        cache = db.query(MediaCache).filter_by(meme_id=meme_id).first()
         if not cache:
             return
 
@@ -107,12 +108,12 @@ def download_and_update(session_id: int, meme_id: int, url: str) -> None:
         # Register as active immediately — shows in stats during URL extraction
         # and semaphore wait, not just during data transfer.
         with _progress_lock:
-            _download_progress[(session_id, meme_id)] = {"downloaded": 0, "total": 0, "speed": 0.0}
+            _download_progress[meme_id] = {"downloaded": 0, "total": 0, "speed": 0.0}
 
-        meta = _run_ytdlp(out, url, session_id, meme_id)
+        meta = _run_ytdlp(out, url, meme_id)
 
         # Re-fetch — session may have been deleted while downloading
-        cache = db.query(MediaCache).filter_by(session_id=session_id, meme_id=meme_id).first()
+        cache = db.query(MediaCache).filter_by(meme_id=meme_id).first()
         if not cache:
             if out.exists():
                 out.unlink(missing_ok=True)
@@ -129,11 +130,11 @@ def download_and_update(session_id: int, meme_id: int, url: str) -> None:
             if meta:
                 cache.status = "slideshow"
                 cache.error = None
-                print(f"[DL] Detected slideshow (no output file) [session={session_id} meme={meme_id}]")
+                print(f"[DL] Detected slideshow (no output file) [meme={meme_id}]")
             else:
                 cache.status = "failed"
                 cache.error = "yt-dlp produced no output file"
-                print(f"[DL] yt-dlp no output [session={session_id} meme={meme_id}]")
+                print(f"[DL] yt-dlp no output [meme={meme_id}]")
 
         # Update meme thumbnail if we extracted one
         if meta and meta.get("thumbnail"):
@@ -146,9 +147,9 @@ def download_and_update(session_id: int, meme_id: int, url: str) -> None:
 
     except _SlideshowError:
         # TikTok image/slideshow post — no video to download; frontend uses iframe
-        print(f"[DL] Slideshow detected [session={session_id} meme={meme_id}], marking as slideshow")
+        print(f"[DL] Slideshow detected [meme={meme_id}], marking as slideshow")
         try:
-            cache = db.query(MediaCache).filter_by(session_id=session_id, meme_id=meme_id).first()
+            cache = db.query(MediaCache).filter_by(meme_id=meme_id).first()
             if cache:
                 cache.status = "slideshow"
                 cache.error = None
@@ -158,9 +159,9 @@ def download_and_update(session_id: int, meme_id: int, url: str) -> None:
 
     except Exception as exc:
         error_msg = str(exc)[:500]
-        print(f"[DL] yt-dlp failed [session={session_id} meme={meme_id}]: {error_msg}")
+        print(f"[DL] yt-dlp failed [meme={meme_id}]: {error_msg}")
         try:
-            cache = db.query(MediaCache).filter_by(session_id=session_id, meme_id=meme_id).first()
+            cache = db.query(MediaCache).filter_by(meme_id=meme_id).first()
             if cache:
                 cache.status = "failed"
                 cache.error = error_msg
@@ -169,7 +170,7 @@ def download_and_update(session_id: int, meme_id: int, url: str) -> None:
             pass
     finally:
         with _progress_lock:
-            _download_progress.pop((session_id, meme_id), None)
+            _download_progress.pop(meme_id, None)
         db.close()
 
 
@@ -225,7 +226,7 @@ def _is_slideshow(ie: dict) -> bool:
     return False
 
 
-def _run_ytdlp(out: Path, url: str, session_id: int, meme_id: int) -> dict:
+def _run_ytdlp(out: Path, url: str, meme_id: int) -> dict:
     """Run yt-dlp via its Python API.  Returns extracted metadata dict (may be empty).
     Raises _SlideshowError if detected as TikTok image post.
     """
@@ -250,7 +251,7 @@ def _run_ytdlp(out: Path, url: str, session_id: int, meme_id: int) -> dict:
             "fragment_retries": 2,
             "concurrent_fragment_downloads": 4,
             "nopart": True,
-            "progress_hooks": [_make_progress_hook(session_id, meme_id)],
+            "progress_hooks": [_make_progress_hook(meme_id)],
         }
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -280,8 +281,22 @@ def _run_ytdlp(out: Path, url: str, session_id: int, meme_id: int) -> dict:
     return meta
 
 
-def cleanup_session_media(session_id: int) -> None:
-    """Delete all downloaded files for a finished/deleted session."""
-    session_dir = MEDIA_ROOT / str(session_id)
-    if session_dir.exists():
-        shutil.rmtree(session_dir, ignore_errors=True)
+def delete_meme_media(meme_id: int) -> None:
+    """Drop the downloaded file for a meme that no longer needs one."""
+    media_path(meme_id).unlink(missing_ok=True)
+
+
+def ensure_media_row(db, meme) -> bool:
+    """Create the pending MediaCache row for *meme* if it needs one.
+
+    Returns True when the caller should schedule a download. The caller owns
+    the commit, so a batch import can create every row in one transaction.
+    """
+    from app.models import MediaCache
+
+    if not is_downloadable(str(meme.url)):
+        return False
+    if db.query(MediaCache).filter_by(meme_id=meme.id).first():
+        return False
+    db.add(MediaCache(meme_id=meme.id, status="pending"))
+    return True

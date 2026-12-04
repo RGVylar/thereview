@@ -154,12 +154,15 @@ class Vote(Base):
 
 
 class MediaCache(Base):
-    """Tracks yt-dlp download state for each TikTok/Twitter meme in a session."""
+    """Tracks yt-dlp download state for a TikTok/Twitter meme.
+
+    One row per meme, not per session: the video is fetched when the meme is
+    added, so it is ready long before anyone builds a session with it.
+    """
 
     __tablename__ = "media_cache"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    session_id: Mapped[int] = mapped_column(ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False)
     meme_id: Mapped[int] = mapped_column(ForeignKey("memes.id", ondelete="CASCADE"), nullable=False)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default=MediaStatus.PENDING
@@ -170,7 +173,7 @@ class MediaCache(Base):
     dl_metadata: Mapped[str | None] = mapped_column("metadata", Text, nullable=True)
 
     __table_args__ = (
-        UniqueConstraint("session_id", "meme_id", name="uq_media_session_meme"),
+        UniqueConstraint("meme_id", name="uq_media_meme"),
     )
 
 

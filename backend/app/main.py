@@ -45,7 +45,7 @@ def _requeue_pending_downloads():
             if not meme:
                 continue
             asyncio.get_event_loop().run_in_executor(
-                None, download_and_update, cache.session_id, cache.meme_id, str(meme.url)
+                None, download_and_update, cache.meme_id, str(meme.url)
             )
     finally:
         db.close()

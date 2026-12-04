@@ -5,7 +5,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session as DBSession
 
@@ -15,6 +15,7 @@ from app.models import Meme, User, Vote, SuperFavorite, Session, SessionMeme, Se
 from app.schemas import DeadCheckRequest, DeadCheckResponse, MemeBatchCreate, MemeBatchResult, MemeCreate, MemeList, MemeOut
 from app.thumbnails import batch_embed_thumbnails
 from app.urlnorm import canonical_url
+from app.downloader import delete_meme_media, download_and_update, ensure_media_row
 
 router = APIRouter(prefix="/api/memes", tags=["memes"])
 
@@ -65,6 +66,7 @@ def check_dead_urls(
 @router.post("/batch", response_model=MemeBatchResult)
 def add_memes_batch(
     body: MemeBatchCreate,
+    background_tasks: BackgroundTasks,
     db: DBSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -86,15 +88,28 @@ def add_memes_batch(
 
     try:
         db.commit()
-        return MemeBatchResult(imported=len(to_add), skipped=skipped, failed=0)
     except Exception:
         db.rollback()
         return MemeBatchResult(imported=0, skipped=skipped, failed=len(to_add))
+
+    # Fetch the videos now rather than when a session is built: by review time
+    # they are already local, so nobody waits and nothing falls back to iframes.
+    if to_add:
+        created = db.query(Meme).filter(
+            Meme.user_id == current_user.id, Meme.url.in_(to_add)
+        ).all()
+        queued = [m for m in created if ensure_media_row(db, m)]
+        db.commit()
+        for meme in queued:
+            background_tasks.add_task(download_and_update, meme.id, str(meme.url))
+
+    return MemeBatchResult(imported=len(to_add), skipped=skipped, failed=0)
 
 
 @router.post("", response_model=MemeOut, status_code=status.HTTP_201_CREATED)
 def add_meme(
     body: MemeCreate,
+    background_tasks: BackgroundTasks,
     db: DBSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -109,6 +124,9 @@ def add_meme(
     db.add(meme)
     db.commit()
     db.refresh(meme)
+    if ensure_media_row(db, meme):
+        db.commit()
+        background_tasks.add_task(download_and_update, meme.id, str(meme.url))
     return meme
 
 
@@ -142,6 +160,7 @@ def delete_all_memes(
     """Delete every meme belonging to the current user."""
     memes = db.query(Meme).filter(Meme.user_id == current_user.id).all()
     for meme in memes:
+        delete_meme_media(meme.id)
         db.delete(meme)
     db.commit()
 
@@ -157,6 +176,7 @@ def delete_meme(
         raise HTTPException(status_code=404, detail="Meme not found")
     if meme.user_id != current_user.id:
         raise HTTPException(status_code=403, detail="Not your meme")
+    delete_meme_media(meme.id)
     db.delete(meme)
     db.commit()
 
