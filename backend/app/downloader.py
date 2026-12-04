@@ -244,7 +244,19 @@ def _run_ytdlp(out: Path, url: str, meme_id: int) -> dict:
             "quiet": True,
             "no_warnings": True,
             "noplaylist": True,
-            "format": "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480][ext=mp4]/best[ext=mp4]/best",
+            # [height<=480] never matched: these videos are portrait, so height is
+            # the long side (1024, 1280, 1920) and every format fell through to
+            # /best — which fetched 1080p. "res" is yt-dlp's smallest dimension,
+            # so it caps correctly whichever way the video is turned.
+            #
+            # h264 is preferred over TikTok's smaller h265: Chrome only plays h265
+            # where the machine decodes it in hardware, and a participant whose
+            # does not just sees a black frame, with nothing in the logs to say so.
+            "format": (
+                "bestvideo[vcodec^=h264]+bestaudio/best[vcodec^=h264]"
+                "/bestvideo+bestaudio/best"
+            ),
+            "format_sort": ["res:540"],
             "merge_output_format": "mp4",
             "socket_timeout": 15,
             "retries": 2,
