@@ -1,3 +1,9 @@
+# REFERENCE ONLY — this file is not what runs in production.
+# install.sh writes /etc/caddy/Caddyfile itself (see the here-doc in the
+# 'caddy' section), because it has to substitute $APP_DIR and $BACKEND_PORT
+# and listens on :80 behind the Cloudflare Tunnel. Keep both in sync, or
+# you will debug a route here that the server never had.
+
 thereview.example.com {
 	# SvelteKit frontend (static build)
 	root * /opt/thereview/frontend/build

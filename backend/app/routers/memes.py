@@ -14,6 +14,7 @@ from app.database import get_db
 from app.models import Meme, User, Vote, SuperFavorite, Session, SessionMeme, SessionUser
 from app.schemas import DeadCheckRequest, DeadCheckResponse, MemeBatchCreate, MemeBatchResult, MemeCreate, MemeList, MemeOut
 from app.thumbnails import batch_embed_thumbnails
+from app.urlnorm import canonical_url
 
 router = APIRouter(prefix="/api/memes", tags=["memes"])
 
@@ -68,7 +69,7 @@ def add_memes_batch(
     current_user: User = Depends(get_current_user),
 ):
     """Import multiple meme URLs at once, skipping duplicates. Max 1000 per call."""
-    urls = list(dict.fromkeys(str(u) for u in body.urls))[:1000]  # dedupe + cap
+    urls = list(dict.fromkeys(canonical_url(str(u)) for u in body.urls))[:1000]  # canonicalise, dedupe + cap
 
     existing_urls = {
         row[0]
@@ -97,13 +98,14 @@ def add_meme(
     db: DBSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    url = canonical_url(str(body.url))
     existing = db.query(Meme).filter(
         Meme.user_id == current_user.id,
-        Meme.url == str(body.url),
+        Meme.url == url,
     ).first()
     if existing:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Meme already exists")
-    meme = Meme(url=str(body.url), user_id=current_user.id)
+    meme = Meme(url=url, user_id=current_user.id)
     db.add(meme)
     db.commit()
     db.refresh(meme)
