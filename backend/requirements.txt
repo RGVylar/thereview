@@ -10,4 +10,4 @@ pydantic[email]==2.13.2
 pydantic-settings==2.13.1
 # Media downloads (TikTok/X). Pinned loosely on purpose: extractors break often
 # and yt-dlp ships fixes in new releases.
-yt-dlp>=2026.3.17
+yt-dlp>=2026.11.23

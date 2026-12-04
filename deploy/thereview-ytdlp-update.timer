@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly yt-dlp update for The Review
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00
+# Run on next boot if the machine was off when the timer was due
+Persistent=true
+RandomizedDelaySec=30m
+
+[Install]
+WantedBy=timers.target

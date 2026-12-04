@@ -1,0 +1,14 @@
+[Unit]
+Description=Update yt-dlp in The Review venv
+Documentation=https://github.com/RGVylar/thereview
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=thereview
+Group=thereview
+ExecStart=/opt/thereview/backend/.venv/bin/pip install -U --quiet --disable-pip-version-check yt-dlp
+# '+' runs this step as root: the service user cannot restart units, and the
+# running uvicorn process keeps the old yt-dlp module cached in memory.
+ExecStartPost=+/bin/systemctl restart thereview-api

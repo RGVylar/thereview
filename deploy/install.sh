@@ -49,6 +49,11 @@ apt-get install -y -qq \
     sudo
 ok "Base packages installed"
 
+# ffmpeg: yt-dlp needs it to merge separate video/audio streams (X, YouTube).
+# --no-install-recommends avoids pulling va-driver-all / vdpau-driver-all.
+apt-get install -y -qq --no-install-recommends ffmpeg
+ok "ffmpeg installed"
+
 # Fix locale warnings
 if ! locale -a 2>/dev/null | grep -q "en_US.utf8"; then
     msg "Generating locale en_US.UTF-8…"
@@ -156,6 +161,8 @@ fi
 # ---------- systemd: backend ----------
 msg "Installing systemd units…"
 install -m 644 "$APP_DIR/deploy/thereview-api.service" /etc/systemd/system/thereview-api.service
+install -m 644 "$APP_DIR/deploy/thereview-ytdlp-update.service" /etc/systemd/system/thereview-ytdlp-update.service
+install -m 644 "$APP_DIR/deploy/thereview-ytdlp-update.timer" /etc/systemd/system/thereview-ytdlp-update.timer
 
 # ---------- caddy ----------
 msg "Configuring Caddy…"
@@ -165,6 +172,11 @@ cat > /etc/caddy/Caddyfile << EOF
 
 	# API — reverse proxy to backend
 	handle /api/* {
+		reverse_proxy 127.0.0.1:$BACKEND_PORT
+	}
+
+	# Health check - without this the SPA fallback answers it with index.html
+	handle /health {
 		reverse_proxy 127.0.0.1:$BACKEND_PORT
 	}
 
@@ -179,6 +191,7 @@ EOF
 
 systemctl daemon-reload
 systemctl enable --now thereview-api.service >/dev/null
+systemctl enable --now thereview-ytdlp-update.timer >/dev/null
 systemctl reload caddy
 ok "Services up"
 
