@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session as DBSession
 from app.auth import get_current_user
 from app.database import get_db
 from app.models import Meme, MediaCache, User, Vote, SuperFavorite, Session, SessionMeme, SessionUser
-from app.schemas import DeadCheckRequest, DeadCheckResponse, MemeBatchCreate, MemeBatchResult, MemeCreate, MemeList, MemeOut
+from app.schemas import DeadCheckRequest, DeadCheckResponse, MemeBatchCreate, MemeBatchResult, MemeCreate, MemeList, MemeOut, MemeStats
 from app.thumbnails import batch_embed_thumbnails
 from app.urlnorm import canonical_url
 from app.downloader import (
@@ -250,6 +250,33 @@ def list_my_memes(
         )
 
     return {"items": out, "total": total, "page": page, "per_page": per_page}
+
+
+@router.get("/stats", response_model=MemeStats)
+def my_meme_stats(
+    since: datetime | None = None,
+    db: DBSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The numbers on the collection's stat cards, counted in the database.
+
+    They used to be worked out from whichever page the browser had loaded, so
+    "este mes" was really "of these fifty", and it moved when you searched.
+
+    `since` is sent by the browser rather than read off the clock here: "this
+    month" is the month the person is living in, and the server has no
+    business guessing their timezone.
+    """
+    mine = db.query(func.count(Meme.id)).filter(Meme.user_id == current_user.id)
+    total = mine.scalar() or 0
+    pending = mine.filter(Meme.reviewed_at.is_(None)).scalar() or 0
+    since_count = (mine.filter(Meme.created_at >= since).scalar() or 0) if since else 0
+    return MemeStats(
+        total=total,
+        pending=pending,
+        reviewed=total - pending,
+        since_count=since_count,
+    )
 
 
 @router.delete("/all", status_code=status.HTTP_204_NO_CONTENT)

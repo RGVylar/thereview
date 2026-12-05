@@ -123,6 +123,7 @@ Una extensión de navegador (en `/extension/`) intercepta eventos de reproducci�
 |--------|------|-------------|
 | POST | `/api/memes` | Añadir meme (URL) |
 | GET | `/api/memes` | Mis memes: `scope=all\|pending\|reviewed`, `q=` (título, autor o URL), `page`, `per_page`. `pending=true` sigue valiendo como alias de `scope=pending` |
+| GET | `/api/memes/stats` | Contadores de la colección: total, pendientes, revisados y `since_count` (memes añadidos desde `since=`, un ISO que manda el navegador) |
 | DELETE | `/api/memes/:id` | Borrar meme no revisado |
 
 ### Sessions
@@ -168,6 +169,10 @@ sólo los 50 memes de la página cargada, así que buscar algo de la página 3 d
 El título y el autor viven dentro de `media_cache.metadata`, un JSON escrito con `ensure_ascii=True`
 (la BD de prod es SQL_ASCII), de modo que "Título" se guarda escapado y ningún `LIKE` lo encontraría:
 se decodifica y se compara en Python, ignorando mayúsculas y tildes.
+
+Las tarjetas de arriba (total, pendientes, revisados, este mes) salen de `/api/memes/stats`, no de
+los memes cargados: "este mes" marcaba exactamente 50 con la página llena y se movía al buscar. El
+`since` lo manda el navegador porque el mes empieza donde vive quien mira, no donde está el servidor.
 
 ## Deploy (Debian 12)
 

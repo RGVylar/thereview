@@ -26,16 +26,8 @@
 	let totalMemes = $state(0);       // the whole collection, for the stats
 	let resultCount = $state(0);      // matching the current filter + search
 	let pendingCount = $state(0);
+	let monthCount = $state(0);       // added since the first of this month
 	let reviewedCount = $derived(totalMemes - pendingCount);
-
-	// Derived: memes for current month
-	let thisMonthCount = $derived(() => {
-		const now = new Date();
-		return memes.filter((m) => {
-			const d = new Date(m.created_at);
-			return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
-		}).length;
-	});
 
 	// Changing the filter or the search restarts at page one: staying on
 	// page 7 of a result set with two pages only shows an empty grid.
@@ -115,18 +107,25 @@
 			});
 			if (searchQuery) params.set('q', searchQuery);
 
-			// The stats and the pill counts describe the whole collection, so
-			// they come from their own one-row calls rather than from the
-			// filtered page.
-			const [res, allRes, pendingRes] = await Promise.all([
+			// The stat cards and the pill counts describe the whole collection,
+			// so the database counts them; reading them off the loaded page
+			// made "este mes" mean "of these fifty" and move as you searched.
+			// The month starts where the reader lives, not where the server is.
+			const monthStart = new Date();
+			monthStart.setHours(0, 0, 0, 0);
+			monthStart.setDate(1);
+
+			const [res, stats] = await Promise.all([
 				api(`/api/memes?${params}`, { token: authVal.token }),
-				api('/api/memes?scope=all&page=1&per_page=1', { token: authVal.token }),
-				api('/api/memes?scope=pending&page=1&per_page=1', { token: authVal.token }),
+				api(`/api/memes/stats?since=${encodeURIComponent(monthStart.toISOString())}`, {
+					token: authVal.token,
+				}),
 			]);
 			const items = Array.isArray(res) ? res : res.items || [];
 			resultCount = Array.isArray(res) ? items.length : res.total || 0;
-			totalMemes = allRes.total || 0;
-			pendingCount = pendingRes.total || 0;
+			totalMemes = stats.total || 0;
+			pendingCount = stats.pending || 0;
+			monthCount = stats.since_count || 0;
 
 			const mapped = items.map((m) => ({ ...m, embed: detectEmbed(m.url) }));
 
@@ -419,7 +418,7 @@
 		</div>
 		<div class="glass stat-card">
 			<div class="eyebrow" style="font-size:0.62rem">Este mes</div>
-			<div class="stat-num" style="color:var(--coral)">{thisMonthCount()}</div>
+			<div class="stat-num" style="color:var(--coral)">{monthCount}</div>
 		</div>
 	</div>
 

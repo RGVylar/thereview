@@ -49,6 +49,15 @@ class MemeOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class MemeStats(BaseModel):
+    """Counts for the collection's stat cards, over the whole collection."""
+
+    total: int
+    pending: int
+    reviewed: int
+    since_count: int = 0   # added at or after the `since` the caller asked about
+
+
 class MemeList(BaseModel):
     items: list[MemeOut]
     total: int
