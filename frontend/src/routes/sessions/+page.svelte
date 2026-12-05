@@ -14,6 +14,7 @@
 	let memeLimit = $state('');
 	let mixMode = $state('shuffle');
 	let advanceMode = $state('vote'); // "vote" | "free"
+	let isTest = $state(false);   // dry run: consumes no memes
 	let error = $state('');
 	let loading = $state(false);
 
@@ -62,7 +63,8 @@
 					user_ids: selectedUserIds,
 					meme_limit: memeLimit ? parseInt(memeLimit) : null,
 					mix_mode: mixMode,
-					advance_mode: advanceMode
+					advance_mode: advanceMode,
+					is_test: isTest
 				},
 				token: authVal.token
 			});
@@ -156,6 +158,16 @@
 						<button type="button" class="seg-btn" class:active={advanceMode === 'free'} onclick={() => (advanceMode = 'free')}>⚡ Cualquiera avanza</button>
 					</div>
 				</div>
+				<div class="field">
+					<span class="field-label">Tipo</span>
+					<div class="seg-group">
+						<button type="button" class="seg-btn" class:active={!isTest} onclick={() => (isTest = false)}>🎬 Sesión real</button>
+						<button type="button" class="seg-btn" class:active={isTest} onclick={() => (isTest = true)}>🧪 De prueba</button>
+					</div>
+					{#if isTest}
+						<p class="field-hint">Los memes no se marcan como vistos ni se borran, y siguen disponibles para una sesión real.</p>
+					{/if}
+				</div>
 			</div>
 
 			<div class="field">
@@ -216,7 +228,7 @@
 									{#if invite}
 										<span class="chip chip-coral invite-chip">🔔 Nueva invitación</span>
 									{/if}
-									<h3 class="card-name">{s.name}</h3>
+									<h3 class="card-name">{s.name}{#if s.is_test}<span class="chip chip-violet test-chip">🧪 prueba</span>{/if}</h3>
 									<div class="status-row">
 										<span class="status-dot" style="background:{si.dot};box-shadow:0 0 8px {si.dot}88"></span>
 										<span class="status-label">{si.label}</span>
@@ -281,7 +293,7 @@
 						<a href="/sessions/{s.id}" class="session-link">
 							<div class="card-top">
 								<div class="card-left">
-									<h3 class="card-name">{s.name}</h3>
+									<h3 class="card-name">{s.name}{#if s.is_test}<span class="chip chip-violet test-chip">🧪 prueba</span>{/if}</h3>
 									<div class="status-row">
 										<span class="status-dot" style="background:{si.dot};box-shadow:0 0 8px {si.dot}88"></span>
 										<span class="status-label">{si.label}</span>
@@ -540,6 +552,16 @@
 	.card-left { flex: 1; min-width: 0; }
 	.invite-chip { display: inline-flex; margin-bottom: 0.5rem; font-size: 0.72rem; }
 
+	.field-hint {
+		margin: 0.4rem 0 0;
+		font-size: 0.78rem;
+		color: var(--text-muted);
+	}
+	.test-chip {
+		margin-left: 0.5rem;
+		font-size: 0.65rem;
+		vertical-align: middle;
+	}
 	.card-name {
 		font-size: 1.05rem;
 		font-weight: 700;

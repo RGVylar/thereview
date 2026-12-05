@@ -897,6 +897,13 @@
 	}
 
 	function checkPlayoffComplete() {
+		// Resolve each duel exactly once. The hub echoes a playoff_vote back to
+		// the client that sent it, so the vote that completes a duel used to run
+		// this twice there and once everywhere else: two scheduled advances on
+		// one client, one on the others, and from then on people sat on
+		// different pairs. Votes for a pair the others had already left were
+		// ignored, so no duel could ever complete again.
+		if (playoffResults[playoffIdx] !== undefined) return;
 		const pairVotes = playoffVotes[playoffIdx] || {};
 		const allVoted = session?.participants.every(p => pairVotes[p.id]);
 		if (!allVoted) return;
@@ -1319,6 +1326,7 @@
 							<div class="pres-name-row">
 								<span class="pres-name">{session.name}</span>
 								<span class="chip chip-teal sh-live-chip"><span class="live-dot"></span>LIVE</span>
+								{#if session.is_test}<span class="chip chip-violet" style="font-size:0.65rem">🧪 prueba</span>{/if}
 							</div>
 							<div class="pres-meta">
 								<span class="mono tabular">⏱ {elapsed}</span>

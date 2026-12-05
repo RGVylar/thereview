@@ -79,6 +79,7 @@ class SessionCreate(BaseModel):
     meme_limit: int | None = None
     mix_mode: str = "shuffle"  # "shuffle" | "batched"
     advance_mode: str = "vote"  # "vote" (todos deben votar next) | "free" (cualquiera avanza)
+    is_test: bool = False  # dry run: no memes are consumed
 
 
 class SessionMemeOut(BaseModel):
@@ -101,6 +102,7 @@ class SessionOut(BaseModel):
     meme_limit: int | None = None
     mix_mode: str = "shuffle"
     advance_mode: str = "vote"
+    is_test: bool = False
     participants: list[UserOut]
     meme_count: int
 
@@ -117,6 +119,7 @@ class SessionDetail(BaseModel):
     meme_limit: int | None = None
     mix_mode: str = "shuffle"
     advance_mode: str = "vote"
+    is_test: bool = False
     participants: list[UserOut]
     session_memes: list[SessionMemeOut]
 

@@ -10,6 +10,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text as sa_text,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -88,6 +89,12 @@ class Session(Base):
     advance_mode: Mapped[str] = mapped_column(String(20), nullable=False, server_default="vote", default="vote")
     # Highest meme index the session has reached — used to mark only viewed memes as reviewed
     current_position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # A dry run: it never marks memes reviewed, never deletes their downloads
+    # and never locks them away from a real session, so the same memes can be
+    # replayed as often as you like while testing.
+    is_test: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("false"), default=False
+    )
 
     creator: Mapped["User"] = relationship()
     participants: Mapped[list["SessionUser"]] = relationship(

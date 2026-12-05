@@ -35,6 +35,7 @@ def _session_to_out(session: Session, meme_count: int) -> SessionOut:
         meme_limit=session.meme_limit,
         mix_mode=session.mix_mode,
         advance_mode=session.advance_mode,
+        is_test=session.is_test,
         participants=[_user_from_session_user(p) for p in session.participants],
         meme_count=meme_count,
     )
@@ -68,12 +69,18 @@ def create_session(
     if len(users) != len(user_ids):
         raise HTTPException(status_code=400, detail="One or more user IDs are invalid")
 
-    # Meme IDs already locked in an active/pending session
+    # Meme IDs already locked in an active/pending session. Test sessions are
+    # not real plans to watch anything, so they neither claim memes nor respect
+    # a claim: you can rehearse on whatever is in the pool without stopping the
+    # others from reviewing it for real tonight.
     from sqlalchemy import select
-    locked_meme_ids = db.scalars(
+    locked_meme_ids = [] if body.is_test else db.scalars(
         select(SessionMeme.meme_id)
         .join(Session, Session.id == SessionMeme.session_id)
-        .where(Session.status.in_([SessionStatus.PENDING, SessionStatus.ACTIVE]))
+        .where(
+            Session.status.in_([SessionStatus.PENDING, SessionStatus.ACTIVE]),
+            Session.is_test.is_(False),
+        )
     ).all()
 
     memes = (
@@ -130,6 +137,7 @@ def create_session(
         meme_limit=body.meme_limit,
         mix_mode=mix_mode,
         advance_mode=body.advance_mode or "vote",
+        is_test=body.is_test,
     )
     db.add(session)
     db.flush()
@@ -166,6 +174,8 @@ def list_superfavorites(
     sfavs = (
         db.query(SuperFavorite)
         .join(Meme, Meme.id == SuperFavorite.meme_id)
+        .join(Session, Session.id == SuperFavorite.session_id)
+        .filter(Session.is_test.is_(False))  # rehearsals do not make favourites
         .order_by(SuperFavorite.created_at.desc())
         .limit(30)
         .all()
@@ -252,6 +262,7 @@ def get_session(
         meme_limit=session.meme_limit,
         mix_mode=session.mix_mode,
         advance_mode=session.advance_mode,
+        is_test=session.is_test,
         participants=[_user_from_session_user(p) for p in session.participants],
         session_memes=sorted(session.session_memes, key=lambda sm: sm.position),
     )
@@ -299,7 +310,9 @@ def finish_session(
         )
         .all()
     ]
-    if viewed_meme_ids:
+    # A test run is a rehearsal: the memes stay unreviewed and keep their
+    # downloads, so the same ones can be used again straight away.
+    if viewed_meme_ids and not session.is_test:
         now = datetime.now(timezone.utc)
         # Get the URLs of viewed memes so we can also mark duplicate submissions
         # (same URL saved by different participants) that were deduplicated at creation.
@@ -317,8 +330,9 @@ def finish_session(
     db.commit()
 
     # A reviewed meme will never be shown again, so its download can go.
-    for meme_id in viewed_meme_ids:
-        background_tasks.add_task(delete_meme_media, meme_id)
+    if not session.is_test:
+        for meme_id in viewed_meme_ids:
+            background_tasks.add_task(delete_meme_media, meme_id)
 
     return get_session(session_id, db, current_user)
 
