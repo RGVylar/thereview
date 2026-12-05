@@ -208,7 +208,9 @@ pct exec 201 -- bash -lc 'cd /opt/thereview && sudo -u thereview git pull && cd 
 - Dominios que se intentan: `tiktok.com`, `tiktokv.com`, `twitter.com`, `x.com`, `instagram.com`
   (`_DOWNLOADABLE` en `downloader.py`). Lo que no esté ahí no genera fila en `media_cache` y
   se queda con el iframe. De Instagram baja alrededor de la mitad: el resto pide login o son
-  fotos, y lo que baja viene en VP9, no en h264, así que Safari no lo reproduce
+  fotos. Lo que baja viene en VP9, el único códec que ofrece Instagram, así que `ensure_h264`
+  lo reconvierte con ffmpeg: Safari e iOS no reproducen VP9 y se quedaban en negro. Un clip de
+  540p tarda un par de segundos y engorda unas 3 veces (VP9 comprime mejor que h264)
 - Un post sin vídeo (fotos de TikTok, carrusel de Instagram, tuit sin vídeo) se marca
   `slideshow`, no `failed`: no es un error, el frontend usa el iframe
 - 480p max para mantener tamaño pequeño

@@ -95,6 +95,82 @@ def poster_path(meme_id: int) -> Path:
     return MEDIA_ROOT / f"{meme_id}.jpg"
 
 
+def video_codec(path: Path) -> str | None:
+    """The codec of a file's first video stream, or None if ffprobe cannot say."""
+    try:
+        proc = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                "-select_streams", "v:0",
+                "-show_entries", "stream=codec_name",
+                "-of", "csv=p=0",
+                str(path),
+            ],
+            capture_output=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.decode(errors="replace").strip() or None
+
+
+def ensure_h264(meme_id: int) -> bool:
+    """Re-encode the download to h264 unless it already is.
+
+    Instagram serves VP9 and nothing else, so the format preference for h264
+    has nothing to pick and the file lands in a codec Safari and iOS refuse,
+    which is a black rectangle during the session with nothing in the console
+    to explain it.  These are a few seconds of phone video, so re-encoding
+    costs a moment and buys a file every browser plays.
+
+    Returns True when the file is h264 afterwards.  A failure here is not
+    fatal: the original stays, and most browsers still play it.
+    """
+    video = media_path(meme_id)
+    if not video.exists():
+        return False
+
+    codec = video_codec(video)
+    if codec is None:
+        print(f"[DL] codec unknown, leaving as is [meme={meme_id}]")
+        return False
+    if codec == "h264":
+        return True
+
+    tmp = video.with_suffix(".h264.mp4")
+    print(f"[DL] re-encoding {codec} -> h264 [meme={meme_id}]")
+    try:
+        proc = subprocess.run(
+            [
+                "ffmpeg", "-y", "-loglevel", "error",
+                "-i", str(video),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                "-pix_fmt", "yuv420p",      # 10-bit source would not play either
+                "-c:a", "aac", "-b:a", "128k",
+                "-movflags", "+faststart",  # the player can start before the end arrives
+                str(tmp),
+            ],
+            capture_output=True,
+            timeout=300,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        tmp.unlink(missing_ok=True)
+        print(f"[DL] re-encode failed [meme={meme_id}]: {exc}")
+        return False
+
+    if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+        tmp.unlink(missing_ok=True)
+        err = proc.stderr.decode(errors="replace").strip()[:200]
+        print(f"[DL] re-encode failed [meme={meme_id}]: {err}")
+        return False
+
+    tmp.replace(video)
+    print(f"[DL] re-encoded to h264 [meme={meme_id}], {video.stat().st_size // 1024} KB")
+    return True
+
+
 def extract_poster(meme_id: int) -> bool:
     """Grab a still from the downloaded video to use as its thumbnail.
 
@@ -177,6 +253,7 @@ def download_and_update(meme_id: int, url: str) -> None:
             if meta:
                 import json
                 cache.dl_metadata = json.dumps(meta, ensure_ascii=True)
+            ensure_h264(meme_id)
             extract_poster(meme_id)
         else:
             # No file produced — if we got metadata the extraction ran but yielded
