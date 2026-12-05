@@ -1,5 +1,6 @@
 import json
 import re
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -137,46 +138,103 @@ def add_meme(
     return meme
 
 
+def _strip_accents(text: str) -> str:
+    """'Titulo' should find 'Titulo' with an accent on it, and the reverse."""
+    return "".join(
+        ch for ch in unicodedata.normalize("NFD", text)
+        if unicodedata.category(ch) != "Mn"
+    )
+
+
+def _searchable(text: str) -> str:
+    return _strip_accents(text).casefold()
+
+
+def _media_rows(db: DBSession, memes: list[Meme]) -> dict[int, MediaCache]:
+    if not memes:
+        return {}
+    return {
+        row.meme_id: row
+        for row in db.query(MediaCache)
+        .filter(MediaCache.meme_id.in_([m.id for m in memes]))
+        .all()
+    }
+
+
+def _dl_metadata(row: MediaCache | None) -> dict:
+    if row is None or not row.dl_metadata:
+        return {}
+    try:
+        meta = json.loads(row.dl_metadata)
+    except ValueError:
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
 @router.get("", response_model=MemeList)
 def list_my_memes(
-    pending: bool = True,
+    pending: bool | None = None,
+    scope: str = "all",
+    q: str | None = None,
     page: int = 1,
     per_page: int = 10,
     db: DBSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    base = db.query(Meme).filter(Meme.user_id == current_user.id)
-    if pending:
-        base = base.filter(Meme.reviewed_at.is_(None))
+    """One page of the caller's collection, filtered and searched here.
 
-    total = base.count()
-    items = (
-        base.order_by(Meme.created_at.desc())
-        .offset((page - 1) * per_page)
-        .limit(per_page)
-        .all()
-    )
+    Both used to happen in the browser, over the fifty memes it had loaded, so
+    a collection of a few hundred answered "no matches" for a meme sitting on
+    the next page, and the pills contradicted their own counts.
+
+    `scope` is all | pending | reviewed; `pending=true` is its old spelling and
+    still works, so a frontend build left open in a tab keeps answering.
+    """
+    if pending is not None and scope == "all":
+        scope = "pending" if pending else "all"
+
+    base = db.query(Meme).filter(Meme.user_id == current_user.id)
+    if scope == "pending":
+        base = base.filter(Meme.reviewed_at.is_(None))
+    elif scope == "reviewed":
+        base = base.filter(Meme.reviewed_at.is_not(None))
+
+    ordered = base.order_by(Meme.created_at.desc())
+    needle = _searchable((q or "").strip())
+
+    if needle:
+        # Title and uploader live inside MediaCache.dl_metadata, a JSON string
+        # written with ensure_ascii=True (the prod database is SQL_ASCII), so
+        # "Titulo" with an accent is stored as an escape and no SQL LIKE would
+        # ever match it. Decode the metadata and match in Python instead: a
+        # collection is a few hundred rows, so reading it whole costs little.
+        rows = ordered.all()
+        cache = _media_rows(db, rows)
+        hits = []
+        for meme in rows:
+            meta = _dl_metadata(cache.get(meme.id))
+            haystack = _searchable(
+                " ".join(
+                    (str(meme.url), meta.get("title") or "", meta.get("uploader") or "")
+                )
+            )
+            if needle in haystack:
+                hits.append(meme)
+        total = len(hits)
+        items = hits[(page - 1) * per_page : page * per_page]
+    else:
+        total = base.count()
+        items = ordered.offset((page - 1) * per_page).limit(per_page).all()
+        cache = _media_rows(db, items)
 
     # Dress each card with what the download already told us: the title yt-dlp
     # read, and whether we hold a poster. Showing a bare URL told you nothing
     # about which memes are downloaded and which are not, and TikTok's oEmbed
     # no longer returns a thumbnail to fall back on.
-    cache = {
-        row.meme_id: row
-        for row in db.query(MediaCache).filter(
-            MediaCache.meme_id.in_([m.id for m in items])
-        ).all()
-    } if items else {}
-
     out = []
     for meme in items:
         row = cache.get(meme.id)
-        meta = {}
-        if row and row.dl_metadata:
-            try:
-                meta = json.loads(row.dl_metadata)
-            except ValueError:
-                meta = {}
+        meta = _dl_metadata(row)
         out.append(
             MemeOut(
                 id=meme.id,

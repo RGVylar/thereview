@@ -11,14 +11,20 @@
 	let error = $state('');
 	let loading = $state(true);
 
-	// Filter + search state
-	let filter = $state('all');
-	let searchQuery = $state('');
+	// Filter + search state. Both are sent to the server: filtering the fifty
+	// memes the browser happened to have loaded meant a search said "no
+	// matches" for a meme sitting on the next page, and the pills showed a
+	// handful of cards under a count in the hundreds.
+	let filter = $state('all');       // all | pending | reviewed
+	let searchInput = $state('');     // what is being typed
+	let searchQuery = $state('');     // what was last sent, after the debounce
+	let searchTimer;
 
 	// Pagination state
 	let page = $state(1);
 	let perPage = $state(50);
-	let totalMemes = $state(0);
+	let totalMemes = $state(0);       // the whole collection, for the stats
+	let resultCount = $state(0);      // matching the current filter + search
 	let pendingCount = $state(0);
 	let reviewedCount = $derived(totalMemes - pendingCount);
 
@@ -31,23 +37,25 @@
 		}).length;
 	});
 
-	// Derived: filtered memes for display
-	let filteredMemes = $derived(() => {
-		let list = memes;
-		if (filter === 'pending') list = list.filter((m) => !m.reviewed_at);
-		else if (filter === 'reviewed') list = list.filter((m) => m.reviewed_at);
-		if (searchQuery.trim()) {
-			const q = searchQuery.trim().toLowerCase();
-			list = list.filter(
-				(m) =>
-					(m.url || '').toLowerCase().includes(q) ||
-					(m.title || '').toLowerCase().includes(q) ||
-					(m.uploader || '').toLowerCase().includes(q) ||
-					(m.embed?.type || '').toLowerCase().includes(q)
-			);
-		}
-		return list;
-	});
+	// Changing the filter or the search restarts at page one: staying on
+	// page 7 of a result set with two pages only shows an empty grid.
+	function setFilter(next) {
+		if (filter === next) return;
+		filter = next;
+		page = 1;
+		loadMemes();
+	}
+
+	function onSearchInput() {
+		clearTimeout(searchTimer);
+		searchTimer = setTimeout(() => {
+			const next = searchInput.trim();
+			if (next === searchQuery) return;
+			searchQuery = next;
+			page = 1;
+			loadMemes();
+		}, 300);
+	}
 
 	// ── TikTok import state ──────────────────────────────────────────────────── ───────────────────────────────────────────────────
 	let showImport = $state(false);
@@ -78,11 +86,21 @@
 		return type === 'tiktok' || type === 'instagram' ? '4/5' : '16/9';
 	}
 
+	// The first load happens here; every later one is asked for by hand, by the
+	// pills, the search box and the pager. loadMemes reads filter, page and
+	// searchQuery, so the effect ends up subscribed to all three and re-runs
+	// behind each of those clicks -- the flag is what stops it loading twice.
+	// A mount hook would say this better, but it never fires on this page,
+	// which the server hands out as the SPA fallback.
+	let didFirstLoad = false;
+
 	$effect(() => {
 		if (!authVal?.token) {
 			goto('/login');
 			return;
 		}
+		if (didFirstLoad) return;
+		didFirstLoad = true;
 		loadMemes();
 	});
 
@@ -90,18 +108,25 @@
 		error = '';
 		loading = true;
 		try {
-			const [res, pendingRes] = await Promise.all([
-				api(`/api/memes?pending=false&page=${page}&per_page=${perPage}`, { token: authVal.token }),
-				api(`/api/memes?pending=true&page=1&per_page=1`, { token: authVal.token }),
+			const params = new URLSearchParams({
+				scope: filter,
+				page: String(page),
+				per_page: String(perPage),
+			});
+			if (searchQuery) params.set('q', searchQuery);
+
+			// The stats and the pill counts describe the whole collection, so
+			// they come from their own one-row calls rather than from the
+			// filtered page.
+			const [res, allRes, pendingRes] = await Promise.all([
+				api(`/api/memes?${params}`, { token: authVal.token }),
+				api('/api/memes?scope=all&page=1&per_page=1', { token: authVal.token }),
+				api('/api/memes?scope=pending&page=1&per_page=1', { token: authVal.token }),
 			]);
-			let items = res;
-			if (!Array.isArray(res)) {
-				items = res.items || [];
-				totalMemes = res.total || 0;
-			} else {
-				totalMemes = items.length;
-			}
-			pendingCount = Array.isArray(pendingRes) ? pendingRes.length : (pendingRes.total || 0);
+			const items = Array.isArray(res) ? res : res.items || [];
+			resultCount = Array.isArray(res) ? items.length : res.total || 0;
+			totalMemes = allRes.total || 0;
+			pendingCount = pendingRes.total || 0;
 
 			const mapped = items.map((m) => ({ ...m, embed: detectEmbed(m.url) }));
 
@@ -506,19 +531,19 @@
 	<div class="filter-row">
 		<button
 			class="filter-pill {filter === 'all' ? 'active' : ''}"
-			onclick={() => (filter = 'all')}
+			onclick={() => setFilter('all')}
 		>
 			Todos · {totalMemes}
 		</button>
 		<button
 			class="filter-pill pending {filter === 'pending' ? 'active pending-active' : ''}"
-			onclick={() => (filter = 'pending')}
+			onclick={() => setFilter('pending')}
 		>
 			Pendientes · {pendingCount}
 		</button>
 		<button
 			class="filter-pill reviewed {filter === 'reviewed' ? 'active reviewed-active' : ''}"
-			onclick={() => (filter = 'reviewed')}
+			onclick={() => setFilter('reviewed')}
 		>
 			Revisados · {reviewedCount}
 		</button>
@@ -526,7 +551,8 @@
 		<div class="search-box">
 			<span class="search-icon">🔍</span>
 			<input
-				bind:value={searchQuery}
+				bind:value={searchInput}
+				oninput={onSearchInput}
 				placeholder="Buscar por título, autor o URL…"
 				class="search-input"
 			/>
@@ -538,11 +564,11 @@
 	{/if}
 
 	<!-- ── Pagination ─────────────────────────────────────────────────── -->
-	{#if !loading && totalMemes > perPage}
+	{#if !loading && resultCount > perPage}
 		<div class="pagination">
 			<button class="btn-ghost" disabled={page <= 1} onclick={() => { page = Math.max(1, page - 1); loadMemes(); }}>« Anterior</button>
-			<span class="page-indicator mono">Página {page} de {Math.max(1, Math.ceil(totalMemes / perPage))}</span>
-			<button class="btn-ghost" disabled={page >= Math.ceil(totalMemes / perPage)} onclick={() => { page++; loadMemes(); }}>Siguiente »</button>
+			<span class="page-indicator mono">Página {page} de {Math.max(1, Math.ceil(resultCount / perPage))}</span>
+			<button class="btn-ghost" disabled={page >= Math.ceil(resultCount / perPage)} onclick={() => { page++; loadMemes(); }}>Siguiente »</button>
 		</div>
 	{/if}
 
@@ -554,7 +580,7 @@
 		</div>
 	{:else}
 		<div class="meme-grid">
-			{#each filteredMemes() as meme, idx (meme.id)}
+			{#each memes as meme, idx (meme.id)}
 				{@const meta = getPlatformMeta(meme.embed.type)}
 				{@const isVertical = meme.embed.type === 'tiktok' || meme.embed.type === 'instagram'}
 				<div class="meme-card glass fade-in" style="animation-delay:{idx * 0.04}s">
@@ -614,17 +640,17 @@
 				</div>
 			{/each}
 
-			{#if filteredMemes().length === 0 && !loading}
+			{#if memes.length === 0 && !loading}
 				<div class="glass empty-card">
 					<p class="empty-icon">🎬</p>
 					<p class="empty-text">
-						{#if searchQuery || filter !== 'all'}
+						{#if searchInput || filter !== 'all'}
 							No hay memes que coincidan con el filtro.
 						{:else}
 							No tienes memes añadidos aún.
 						{/if}
 					</p>
-					{#if !searchQuery && filter === 'all'}
+					{#if !searchInput && filter === 'all'}
 						<p class="muted" style="font-size:0.85rem">Usa el botón de arriba para importar TikToks.</p>
 					{/if}
 				</div>

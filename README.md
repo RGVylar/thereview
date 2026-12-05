@@ -122,7 +122,7 @@ Una extensión de navegador (en `/extension/`) intercepta eventos de reproducci�
 | Método | Ruta | Descripción |
 |--------|------|-------------|
 | POST | `/api/memes` | Añadir meme (URL) |
-| GET | `/api/memes` | Mis memes (pending=true/false) |
+| GET | `/api/memes` | Mis memes: `scope=all\|pending\|reviewed`, `q=` (título, autor o URL), `page`, `per_page`. `pending=true` sigue valiendo como alias de `scope=pending` |
 | DELETE | `/api/memes/:id` | Borrar meme no revisado |
 
 ### Sessions
@@ -161,6 +161,13 @@ y aquí sólo se le llama por IP privada. Si no responde, la sesión usa los emo
 |--------|------|-------------|
 | GET | `/api/emotes` | Lista de emotes (id, nombre, emoji, imagen, sonido) |
 | GET | `/api/emotes/media/:filename?token=JWT` | Proxy de la imagen o el mp3 del emote |
+
+### Buscar en la colección
+El filtro y la búsqueda del perfil se resuelven en el servidor, no en el navegador: antes miraban
+sólo los 50 memes de la página cargada, así que buscar algo de la página 3 decía "no hay memes".
+El título y el autor viven dentro de `media_cache.metadata`, un JSON escrito con `ensure_ascii=True`
+(la BD de prod es SQL_ASCII), de modo que "Título" se guarda escapado y ningún `LIKE` lo encontraría:
+se decodifica y se compara en Python, ignorando mayúsculas y tildes.
 
 ## Deploy (Debian 12)
 
