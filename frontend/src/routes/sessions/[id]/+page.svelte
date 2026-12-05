@@ -427,6 +427,7 @@
 			return;
 		}
 		loadSession();
+		loadEmotes();
 
 		return () => {
 			if (_wsReconnectTimer) clearTimeout(_wsReconnectTimer);
@@ -560,8 +561,9 @@
 	}
 
 	// Fun tap buttons — shown while waiting during download
-	const FUN_BUTTONS = ['🔔','🎉','💩','👋','🍿','💀','🐒'];
-	let floatingEmojis = $state([]); // [{id, emoji, x, user}]
+	const BUILTIN_EMOJI = ['🔔','🎉','💩','👋','🍿','💀','🐒'];
+	const MONKEY = '🐒';
+	let floatingEmojis = $state([]); // [{id, key, label, image, x, user}]
 	let _emojiId = 0;
 	let emojiCounts = $state({}); // {emoji: count} — accumulated during session
 
@@ -575,26 +577,66 @@
 		} catch {}
 	}
 
-	function sendFunTap(emoji) {
-		playEmojiSound(emoji);
-		if (ws?.readyState === WebSocket.OPEN) {
-			ws.send(JSON.stringify({ type: 'fun_tap', emoji }));
-		}
-		spawnEmoji(emoji, authVal?.user?.display_name ?? '');
-	}
-
-	// Sound files keyed by emoji — add more as needed
+	// Sound files keyed by emoji — used when annoyfy has nothing for us
 	const EMOJI_SOUNDS = { '🐒': '/monkey.ogg' };
 
-	function playMonkeySound() {
+	// annoyfy — the soundboard in the next container — lends us its buttons.
+	// Its library replaces the built-in emoji, with one exception: the monkey
+	// is the house sound and stays whatever annoyfy is serving today.
+	let emotes = $state([]);
+
+	const MONKEY_BUTTON = {
+		key: MONKEY, label: MONKEY, title: 'Mono', image: null, sound: '/monkey.ogg'
+	};
+
+	let funButtons = $derived(
+		emotes.length
+			? [
+				MONKEY_BUTTON,
+				...emotes.map(e => ({
+					key: `annoyfy:${e.id}`,
+					label: e.emoji || '🔊',
+					title: e.name || 'emote',
+					image: e.image ? `${e.image}?token=${authVal?.token}` : null,
+					sound: `${e.sound}?token=${authVal?.token}`
+				}))
+			]
+			: BUILTIN_EMOJI.map(e => ({
+				key: e, label: e, title: e, image: null, sound: EMOJI_SOUNDS[e] ?? null
+			}))
+	);
+
+	async function loadEmotes() {
 		try {
-			const audio = new Audio('/monkey.ogg');
-			audio.play().catch(() => {});
-		} catch { /* not available */ }
+			emotes = await api('/api/emotes', { token: authVal.token });
+		} catch {
+			emotes = []; // annoyfy down — the built-in emoji carry the session
+		}
 	}
 
-	function playEmojiSound(emoji) {
-		const src = EMOJI_SOUNDS[emoji];
+	function buttonFor(key) {
+		return funButtons.find(b => b.key === key) ?? null;
+	}
+
+	// Someone else may tap an emote we could not load — annoyfy down on this
+	// machine, or a sound added seconds ago. Show a speaker rather than the
+	// raw `annoyfy:<id>` key.
+	function labelFor(key) {
+		return buttonFor(key)?.label ?? (String(key).startsWith('annoyfy:') ? '🔊' : key);
+	}
+
+	function sendFunTap(key) {
+		playEmojiSound(key);
+		if (ws?.readyState === WebSocket.OPEN) {
+			// The wire field stays "emoji" so the hub needs no change; it now
+			// carries either an emoji or an `annoyfy:<id>` key.
+			ws.send(JSON.stringify({ type: 'fun_tap', emoji: key }));
+		}
+		spawnEmoji(key, authVal?.user?.display_name ?? '');
+	}
+
+	function playEmojiSound(key) {
+		const src = buttonFor(key)?.sound;
 		if (!src) return;
 		try {
 			const audio = new Audio(src);
@@ -602,10 +644,14 @@
 		} catch {}
 	}
 
-	function spawnEmoji(emoji, user) {
+	function spawnEmoji(key, user) {
 		const id = ++_emojiId;
 		const x = 10 + Math.random() * 80; // % from left
-		floatingEmojis = [...floatingEmojis, { id, emoji, x, user }];
+		const btn = buttonFor(key);
+		floatingEmojis = [
+			...floatingEmojis,
+			{ id, key, label: labelFor(key), image: btn?.image ?? null, x, user }
+		];
 		setTimeout(() => {
 			floatingEmojis = floatingEmojis.filter(e => e.id !== id);
 		}, 1800);
@@ -694,6 +740,11 @@
 	/** Preview image for ranking row / podium: API thumbnail (TikTok/YouTube) or direct image URL. */
 	function rankingPreviewSrc(entry) {
 		if (!entry) return null;
+		// Our own still, cut from the downloaded video: always there, never
+		// expires. TikTok's oEmbed stopped returning a thumbnail and its CDN
+		// links 403 after a few months, which is what left the playoff showing
+		// two identical placeholders.
+		if (entry.has_poster) return `/api/memes/${entry.meme_id}/poster?token=${authVal?.token}`;
 		if (entry.thumbnail_url) return entry.thumbnail_url;
 		const e = detectEmbed(entry.url);
 		if (e.type === 'image') return entry.url;
@@ -798,11 +849,19 @@
 	let playoffResults = $state({}); // {pairIdx: 'a'|'b'}
 
 	function detectTiesInEntries(entries) {
+		// Pair off each run of equal scores two at a time. Comparing every
+		// neighbour instead would put a three-way tie into two duels sharing a
+		// meme, and applying both results would then swap it twice.
 		const pairs = [];
-		for (let i = 0; i < entries.length - 1; i++) {
-			if (entries[i].total_score === entries[i + 1].total_score) {
-				pairs.push({ a: entries[i], b: entries[i + 1] });
+		let i = 0;
+		while (i < entries.length) {
+			let end = i;
+			while (end + 1 < entries.length
+				&& entries[end + 1].total_score === entries[i].total_score) end++;
+			for (let k = i; k + 1 <= end; k += 2) {
+				pairs.push({ a: entries[k], b: entries[k + 1] });
 			}
+			i = end + 1;
 		}
 		return pairs;
 	}
@@ -842,7 +901,10 @@
 		const allVoted = session?.participants.every(p => pairVotes[p.id]);
 		if (!allVoted) return;
 		const votesA = Object.values(pairVotes).filter(v => v === 'a').length;
-		const winner = votesA >= Object.keys(pairVotes).length / 2 ? 'a' : 'b';
+		const votesB = Object.keys(pairVotes).length - votesA;
+		// An even split leaves the ranking alone instead of quietly handing it
+		// to whichever meme happened to be listed first.
+		const winner = votesA === votesB ? 'tie' : (votesA > votesB ? 'a' : 'b');
 		playoffResults = { ...playoffResults, [playoffIdx]: winner };
 		setTimeout(() => {
 			if (playoffIdx < playoffPairs.length - 1) {
@@ -856,6 +918,7 @@
 	function applyPlayoffs(entries) {
 		let result = [...entries];
 		Object.entries(playoffResults).forEach(([pIdxStr, winner]) => {
+			if (!winner || winner === 'tie') return;
 			const pair = playoffPairs[parseInt(pIdxStr)];
 			if (!pair) return;
 			const posA = result.findIndex(e => e.meme_id === pair.a.meme_id);
@@ -1185,8 +1248,10 @@
 					<div class="fun-buttons-wrap">
 						<p class="fun-buttons-label">Mientras esperáis… 👇</p>
 						<div class="fun-buttons">
-							{#each FUN_BUTTONS as emoji}
-								<button class="fun-btn" onclick={() => sendFunTap(emoji)}>{emoji}</button>
+							{#each funButtons as b (b.key)}
+								<button class="fun-btn" onclick={() => sendFunTap(b.key)} title={b.title}>
+									{#if b.image}<img src={b.image} alt={b.title} />{:else}{b.label}{/if}
+								</button>
 							{/each}
 						</div>
 					</div>
@@ -1224,7 +1289,9 @@
 
 		<!-- Floating emoji overlay (fun tap reactions) -->
 		{#each floatingEmojis as fe (fe.id)}
-			<div class="floating-emoji" style="left: {fe.x}%">{fe.emoji}</div>
+			<div class="floating-emoji" style="left: {fe.x}%">
+				{#if fe.image}<img src={fe.image} alt="" />{:else}{fe.label}{/if}
+			</div>
 		{/each}
 
 		<!-- ACTIVE: presentation mode -->
@@ -1367,8 +1434,10 @@
 								</div>
 							{/if}
 							<div class="sl-fun-row">
-								{#each FUN_BUTTONS as emoji}
-									<button class="fun-btn" onclick={() => sendFunTap(emoji)} title={emoji}>{emoji}</button>
+								{#each funButtons as b (b.key)}
+									<button class="fun-btn" onclick={() => sendFunTap(b.key)} title={b.title}>
+										{#if b.image}<img src={b.image} alt={b.title} />{:else}{b.label}{/if}
+									</button>
 								{/each}
 							</div>
 							<div class="sl-nav-btns">
@@ -1500,10 +1569,10 @@
 									</span>
 								</div>
 								<div class="reactions-grid">
-									{#each FUN_BUTTONS as emoji}
-										{@const count = emojiCounts[emoji] || 0}
-										<button class="reaction-btn" class:reaction-active={count > 0} onclick={() => sendFunTap(emoji)}>
-											<span>{emoji}</span>
+									{#each funButtons as b (b.key)}
+										{@const count = emojiCounts[b.key] || 0}
+										<button class="reaction-btn" class:reaction-active={count > 0} onclick={() => sendFunTap(b.key)} title={b.title}>
+											{#if b.image}<img src={b.image} alt={b.title} />{:else}<span>{b.label}</span>{/if}
 											{#if count > 0}<span class="reaction-count">{count}</span>{/if}
 										</button>
 									{/each}
@@ -1566,7 +1635,7 @@
 								class="playoff-card"
 								class:selected={myChoice === side.key}
 								class:winner={result === side.key}
-								class:loser={result && result !== side.key}
+								class:loser={result && result !== 'tie' && result !== side.key}
 								onclick={() => castPlayoffVote(side.key)}
 								disabled={!!myChoice}
 							>
@@ -1578,13 +1647,16 @@
 									{/if}
 								</div>
 								<div class="playoff-info">
-									<span class="playoff-score">{Math.round(side.entry.total_score / (side.entry.vote_count || 1) / session.session_memes.length * 100)}%</span>
+									<span class="playoff-score">{(side.entry.vote_count ? side.entry.total_score / side.entry.vote_count : 0).toFixed(1)}</span>
 									<span class="playoff-submitter">por {side.entry.submitted_by}</span>
 								</div>
 								{#if result === side.key}<div class="playoff-winner-badge">✅ Ganador</div>{/if}
 							</button>
 						{/each}
 					</div>
+					{#if playoffResults[playoffIdx] === 'tie'}
+						<p class="playoff-sub">🤝 Empate — se queda como está</p>
+					{/if}
 					<div class="playoff-voters">
 						{#each session.participants as p}
 							{@const voted = !!playoffVotes[playoffIdx]?.[p.id]}
@@ -2587,6 +2659,25 @@
 		gap: 0.5rem;
 		flex-wrap: wrap;
 		justify-content: center;
+	}
+	.fun-btn img {
+		width: 1.7rem;
+		height: 1.7rem;
+		object-fit: cover;
+		border-radius: 6px;
+		display: block;
+	}
+	.reaction-btn img {
+		width: 22px;
+		height: 22px;
+		object-fit: cover;
+		border-radius: 5px;
+	}
+	.floating-emoji img {
+		width: 2.8rem;
+		height: 2.8rem;
+		object-fit: cover;
+		border-radius: 10px;
 	}
 	.fun-btn {
 		font-size: 1.6rem;

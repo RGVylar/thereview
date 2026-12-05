@@ -6,6 +6,7 @@ from app.auth import get_current_user
 from app.database import get_db
 from app.models import Meme, Session, SessionMeme, SessionStatus, SessionUser, User, Vote
 from app.schemas import RankingEntry, VoteCreate, VoteOut
+from app.downloader import poster_path
 from app.thumbnails import batch_embed_thumbnails
 
 router = APIRouter(prefix="/api/sessions/{session_id}/votes", tags=["votes"])
@@ -102,6 +103,7 @@ def get_ranking(
         db.query(
             Meme.id.label("meme_id"),
             Meme.url,
+            Meme.thumbnail_url,
             User.display_name.label("submitted_by"),
             func.coalesce(func.sum(Vote.value), 0).label("total_score"),
             func.count(Vote.id).label("vote_count"),
@@ -112,7 +114,7 @@ def get_ranking(
             Vote, (Vote.meme_id == Meme.id) & (Vote.session_id == session_id)
         )
         .filter(SessionMeme.session_id == session_id)
-        .group_by(Meme.id, Meme.url, User.display_name)
+        .group_by(Meme.id, Meme.url, Meme.thumbnail_url, User.display_name)
         .having(func.count(Vote.id) > 0)  # exclude memes nobody voted on
         .order_by(func.coalesce(func.sum(Vote.value), 0).desc())
         .all()
@@ -129,8 +131,17 @@ def get_ranking(
     else:
         selected = results
 
-    urls = [r.url for r in selected]
-    thumbs = batch_embed_thumbnails(urls)
+    # Prefer the still we cut from our own copy of the video: it is already on
+    # disk, it loads instantly and it never expires.  TikTok's oEmbed stopped
+    # returning thumbnail_url altogether and its signed CDN links 403 after a
+    # few months, so asking the network first is what left the playoff showing
+    # two identical placeholders.
+    posters = {r.meme_id: poster_path(r.meme_id).exists() for r in selected}
+
+    needs_lookup = [
+        r.url for r in selected if not posters[r.meme_id] and not r.thumbnail_url
+    ]
+    thumbs = batch_embed_thumbnails(needs_lookup) if needs_lookup else {}
 
     return [
         RankingEntry(
@@ -139,7 +150,8 @@ def get_ranking(
             submitted_by=r.submitted_by,
             total_score=r.total_score,
             vote_count=r.vote_count,
-            thumbnail_url=thumbs.get(r.url),
+            has_poster=posters[r.meme_id],
+            thumbnail_url=r.thumbnail_url or thumbs.get(r.url),
         )
         for r in selected
     ]

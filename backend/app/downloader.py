@@ -4,7 +4,8 @@ videos server-side so they can be served as plain <video> elements.
 
 Optimisations:
   • yt-dlp imported once per process — no per-download Python startup cost
-  • Max 480p — keeps file sizes small (TikTok looks fine at 480p)
+  • ~540p on the short side, h264 — small files every browser can decode
+  • A poster frame per video, so thumbnails never depend on TikTok
   • Global semaphore — caps concurrent downloads at 6
   • 4 parallel HTTP fragments per video
   • In-memory progress tracking via yt-dlp progress hooks
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
+import subprocess
 import threading
 from pathlib import Path
 from collections.abc import Iterable
@@ -85,6 +87,53 @@ def media_path(meme_id: int) -> Path:
     return MEDIA_ROOT / f"{meme_id}.mp4"
 
 
+def poster_path(meme_id: int) -> Path:
+    return MEDIA_ROOT / f"{meme_id}.jpg"
+
+
+def extract_poster(meme_id: int) -> bool:
+    """Grab a still from the downloaded video to use as its thumbnail.
+
+    We used to ask TikTok's oEmbed endpoint for a thumbnail at render time.
+    It now answers 200 with no thumbnail_url at all, and the signed CDN links
+    yt-dlp reports expire after a few months, so both leave the ranking and
+    the playoff showing identical placeholder icons.  A frame of our own
+    never expires and needs nobody else to be up.
+    """
+    video = media_path(meme_id)
+    poster = poster_path(meme_id)
+    if not video.exists():
+        return False
+    if poster.exists():
+        return True
+
+    # One second in, to skip the black frame many TikToks open on; videos
+    # shorter than that fall back to the very first frame.
+    for seek in ("00:00:01", "00:00:00"):
+        try:
+            proc = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-loglevel", "error",
+                    "-ss", seek, "-i", str(video),
+                    "-frames:v", "1",
+                    "-vf", "scale=360:-2",
+                    "-q:v", "6",
+                    str(poster),
+                ],
+                capture_output=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"[DL] poster failed [meme={meme_id}]: {exc}")
+            return False
+        if proc.returncode == 0 and poster.exists() and poster.stat().st_size > 0:
+            return True
+        poster.unlink(missing_ok=True)
+
+    print(f"[DL] poster failed [meme={meme_id}]: ffmpeg produced no frame")
+    return False
+
+
 def download_and_update(meme_id: int, url: str) -> None:
     """Download *url* and update MediaCache. Runs in a background thread."""
     from app.models import MediaCache
@@ -124,6 +173,7 @@ def download_and_update(meme_id: int, url: str) -> None:
             if meta:
                 import json
                 cache.dl_metadata = json.dumps(meta, ensure_ascii=True)
+            extract_poster(meme_id)
         else:
             # No file produced — if we got metadata the extraction ran but yielded
             # no downloadable video (e.g. image/slideshow post); otherwise it failed.
@@ -294,8 +344,19 @@ def _run_ytdlp(out: Path, url: str, meme_id: int) -> dict:
 
 
 def delete_meme_media(meme_id: int) -> None:
-    """Drop the downloaded file for a meme that no longer needs one."""
+    """Drop the video for a reviewed meme, keeping its poster.
+
+    The ranking and the playoff are drawn *after* the session is finished,
+    so deleting the poster here would blank out the very screen that sums
+    the night up.  A poster is a few tens of KB against a few MB of video.
+    """
     media_path(meme_id).unlink(missing_ok=True)
+
+
+def delete_meme_files(meme_id: int) -> None:
+    """Drop everything for a meme that no longer exists."""
+    media_path(meme_id).unlink(missing_ok=True)
+    poster_path(meme_id).unlink(missing_ok=True)
 
 
 def ensure_media_row(db, meme) -> bool:

@@ -5,7 +5,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session as DBSession
 
@@ -15,7 +16,12 @@ from app.models import Meme, User, Vote, SuperFavorite, Session, SessionMeme, Se
 from app.schemas import DeadCheckRequest, DeadCheckResponse, MemeBatchCreate, MemeBatchResult, MemeCreate, MemeList, MemeOut
 from app.thumbnails import batch_embed_thumbnails
 from app.urlnorm import canonical_url
-from app.downloader import delete_meme_media, download_and_update, ensure_media_row
+from app.downloader import (
+    delete_meme_files,
+    download_and_update,
+    ensure_media_row,
+    poster_path,
+)
 
 router = APIRouter(prefix="/api/memes", tags=["memes"])
 
@@ -160,7 +166,7 @@ def delete_all_memes(
     """Delete every meme belonging to the current user."""
     memes = db.query(Meme).filter(Meme.user_id == current_user.id).all()
     for meme in memes:
-        delete_meme_media(meme.id)
+        delete_meme_files(meme.id)
         db.delete(meme)
     db.commit()
 
@@ -176,7 +182,7 @@ def delete_meme(
         raise HTTPException(status_code=404, detail="Meme not found")
     if meme.user_id != current_user.id:
         raise HTTPException(status_code=403, detail="Not your meme")
-    delete_meme_media(meme.id)
+    delete_meme_files(meme.id)
     db.delete(meme)
     db.commit()
 
@@ -349,3 +355,27 @@ def get_rewind_stats(
 
     return {"years": result, "global_stats": global_stats}
 
+
+@router.get("/{meme_id}/poster")
+def get_poster(meme_id: int, token: str = Query(...)):
+    """Serve the still we cut from the downloaded video.
+
+    Auth is ?token= rather than a header so plain <img src="..."> works, the
+    same trick the video endpoint uses.  Any signed-in user may fetch one:
+    posters are shown in rankings and in Rewind, which outlive the session
+    whose participants we could otherwise check against.
+    """
+    from jose import JWTError, jwt
+
+    from app.config import settings
+
+    try:
+        jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])
+    except (JWTError, KeyError, ValueError):
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    path = poster_path(meme_id)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="No poster")
+
+    return FileResponse(path=str(path), media_type="image/jpeg")

@@ -1,11 +1,12 @@
 import asyncio
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import Base, engine
-from app.routers import memes, sessions, users, votes, ws
+from app.routers import emotes, memes, sessions, users, votes, ws
 
 Base.metadata.create_all(bind=engine)
 
@@ -25,7 +26,32 @@ with _engine.connect() as _conn:
 async def lifespan(app: FastAPI):
     # Re-queue any downloads that were pending when the server last shut down
     _requeue_pending_downloads()
+    # Videos downloaded before posters existed have none; cut them in the
+    # background so a restart is never held up by ffmpeg.
+    threading.Thread(target=_backfill_posters, daemon=True).start()
     yield
+
+
+def _backfill_posters():
+    """Cut a poster for any downloaded video that does not have one yet.
+
+    Idempotent, so it doubles as the backfill for the library that predates
+    poster generation and as a repair pass if ffmpeg ever failed mid-run.
+    """
+    from app.downloader import MEDIA_ROOT, extract_poster
+
+    if not MEDIA_ROOT.exists():
+        return
+    missing = [
+        int(path.stem)
+        for path in MEDIA_ROOT.glob("*.mp4")
+        if path.stem.isdigit() and not path.with_suffix(".jpg").exists()
+    ]
+    if not missing:
+        return
+    print(f"[DL] Cutting {len(missing)} missing posters")
+    done = sum(1 for meme_id in missing if extract_poster(meme_id))
+    print(f"[DL] Posters ready: {done}/{len(missing)}")
 
 
 def _requeue_pending_downloads():
@@ -65,6 +91,7 @@ app.include_router(users.router)
 app.include_router(memes.router)
 app.include_router(sessions.router)
 app.include_router(votes.router)
+app.include_router(emotes.router)
 app.include_router(ws.router)
 
 

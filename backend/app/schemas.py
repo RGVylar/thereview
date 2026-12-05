@@ -149,3 +149,4 @@ class RankingEntry(BaseModel):
     total_score: int
     vote_count: int
     thumbnail_url: str | None = None
+    has_poster: bool = False

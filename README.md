@@ -148,7 +148,19 @@ Una extensión de navegador (en `/extension/`) intercepta eventos de reproducci�
 |--------|------|-------------|
 | GET | `/api/sessions/:id/media` | Estado de descargas (pending/ready/failed + metadata) |
 | GET | `/api/sessions/:id/media/:meme_id?token=JWT` | Stream archivo mp4 descargado |
+| GET | `/api/memes/:meme_id/poster?token=JWT` | Miniatura recortada del vídeo descargado |
 | GET | `/api/sessions/superfavorites` | Memes votados al máximo en sesiones pasadas |
+
+### Emotes (annoyfy)
+Los botones de reacción de la sesión salen del soundboard de **annoyfy** (LXC 240), que se lee por LAN
+(`ANNOYFY_URL`, por defecto `http://192.168.1.240`). Se hace de proxy porque annoyfy no manda cabeceras CORS
+y aquí sólo se le llama por IP privada. Si no responde, la sesión usa los emoji internos; el del mono
+(`/monkey.ogg`) está siempre, venga lo que venga de annoyfy.
+
+| Método | Ruta | Descripción |
+|--------|------|-------------|
+| GET | `/api/emotes` | Lista de emotes (id, nombre, emoji, imagen, sonido) |
+| GET | `/api/emotes/media/:filename?token=JWT` | Proxy de la imagen o el mp3 del emote |
 
 ## Deploy (Debian 12)
 
