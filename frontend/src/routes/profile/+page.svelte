@@ -635,7 +635,10 @@
 
 <style>
 	.profile-page {
-		max-width: 1200px;
+		/* The collection is the one page that is a wall of thumbnails, so it
+		   earns more room than the reading-width pages: at 1200px a wide
+		   monitor showed three columns and a lot of wallpaper. */
+		max-width: 1640px;
 		margin: 0 auto;
 		padding: 2rem 1.5rem;
 		display: flex;
@@ -892,7 +895,7 @@
 	/* ── Meme grid ── */
 	.meme-grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
 		gap: 1rem;
 	}
 	.meme-card {
