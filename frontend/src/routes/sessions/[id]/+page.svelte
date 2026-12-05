@@ -1325,7 +1325,7 @@
 				{@const rankPct = sliderVal !== null ? sliderVal / totalMemes : null}
 				{@const usedOther = getUsedOtherScores(sm.meme.id)}
 				{@const isVertical = embed.type === 'tiktok' || embed.type === 'instagram'}
-				{@const isLocalVideo = (embed.type === 'tiktok' || embed.type === 'twitter') && mediaStatus[String(sm.meme.id)]?.status === 'ready'}
+				{@const isLocalVideo = mediaStatus[String(sm.meme.id)]?.status === 'ready'}
 				{@const myId = authVal.user?.id}
 				{@const isPlaying = playbackStates[myId]?.playing ?? false}
 				<div class="sesh-grid" class:sesh-with-sidebar={noteVisible}>
@@ -1497,7 +1497,9 @@
 								{#key sm.meme.id}
 								{#if embed.type === 'youtube' && embed.embedUrl}
 									<iframe src={embed.embedUrl} title="YouTube" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope" allowfullscreen={true} class="stage-embed"></iframe>
-								{:else if embed.type === 'tiktok' && mediaStatus[String(sm.meme.id)]?.status === 'ready'}
+								{:else if mediaStatus[String(sm.meme.id)]?.status === 'ready'}
+									<!-- We hold the file, so play it whatever site it came from:
+									     synced playback and no autoplay fight with an iframe. -->
 									<div class="sync-media-wrap stage-embed-wrap">
 										<video src="/api/sessions/{session.id}/media/{sm.meme.id}?token={authVal.token}" controls={false} class="stage-video" use:localVideoSync></video>
 									</div>
@@ -1511,10 +1513,13 @@
 										<iframe src={embed.embedUrl} title="TikTok" allow="autoplay; fullscreen; encrypted-media" allowfullscreen={true} class="stage-embed"></iframe>
 									</div>
 								{:else if embed.type === 'instagram' && embed.embedUrl}
-									<iframe src={embed.embedUrl} title="Instagram" allowfullscreen={true} class="stage-embed"></iframe>
-								{:else if embed.type === 'twitter' && mediaStatus[String(sm.meme.id)]?.status === 'ready'}
 									<div class="sync-media-wrap stage-embed-wrap">
-										<video src="/api/sessions/{session.id}/media/{sm.meme.id}?token={authVal.token}" controls={false} class="stage-video" use:localVideoSync></video>
+										{#if mediaStatus[String(sm.meme.id)]?.status === 'pending'}
+											<div class="media-loading">⏬ Cargando vídeo local…</div>
+										{:else if mediaStatus[String(sm.meme.id)]?.status === 'slideshow'}
+											<div class="media-loading slideshow-badge">🖼️ Sólo fotos</div>
+										{/if}
+										<iframe src={embed.embedUrl} title="Instagram" allowfullscreen={true} class="stage-embed"></iframe>
 									</div>
 								{:else if embed.type === 'twitter'}
 									<div class="sync-media-wrap stage-embed-wrap">

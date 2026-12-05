@@ -26,8 +26,12 @@ logger = logging.getLogger(__name__)
 
 MEDIA_ROOT = Path(__file__).parent.parent / "media"
 
+# Instagram is only half here: of a sample of real posts, yt-dlp fetched about
+# half, a couple wanted a login and one was a photo gallery.  The half it does
+# fetch comes back as VP9 rather than h264, since Instagram offers nothing
+# else, so Safari will not play those.  Both are better than the iframe.
 _DOWNLOADABLE = re.compile(
-    r"(tiktok\.com|tiktokv\.com|twitter\.com|x\.com)",
+    r"(tiktok\.com|tiktokv\.com|twitter\.com|x\.com|instagram\.com)",
     re.IGNORECASE,
 )
 
@@ -333,8 +337,17 @@ def _run_ytdlp(out: Path, url: str, meme_id: int) -> dict:
             raise
         except Exception as e:
             error_str = str(e).lower()
-            # Detect TikTok image post errors by exception message
-            if "image" in error_str or "slideshow" in error_str or "photo" in error_str:
+            # A post with nothing to download is not a failure: it is a photo
+            # post, and the frontend has an iframe for it.  TikTok says
+            # "image"/"photo"/"slideshow"; Instagram says "there is no video in
+            # this post" and Twitter "no video could be found in this tweet".
+            if (
+                "image" in error_str
+                or "slideshow" in error_str
+                or "photo" in error_str
+                or "no video in this post" in error_str      # Instagram
+                or "no video could be found" in error_str     # Twitter/X
+            ):
                 print(f"[DL] Detected slideshow error for {meme_id}: {e}")
                 raise _SlideshowError()
             print(f"[DL] ERROR in YoutubeDL: {e}")

@@ -4,7 +4,7 @@
 
 ### Features
 
-- **Video downloads**: TikTok y Twitter/X memes descargados con `yt-dlp` y servidos como `<video>` para evitar restricciones de autoplay
+- **Video downloads**: TikTok, Twitter/X e Instagram descargados con `yt-dlp` y servidos como `<video>` para evitar restricciones de autoplay
 - **Metadata extracción**: Uploader, vistas, likes, comentarios, duración extraídos de yt-dlp y mostrados durante review
 - **Tie-breaking playoffs**: Cuando hay empates en top/bottom, confrontación cabeza-a-cabeza votada por los participantes
 - **Shared cursors**: Posiciones de ratón sincronizadas en tiempo real via WebSocket
@@ -205,6 +205,12 @@ pct exec 201 -- bash -lc 'cd /opt/thereview && sudo -u thereview git pull && cd 
 
 ### Video downloads (`downloader.py`)
 - `yt-dlp` Python API con semáforo global (máx 6 descargas concurrentes)
+- Dominios que se intentan: `tiktok.com`, `tiktokv.com`, `twitter.com`, `x.com`, `instagram.com`
+  (`_DOWNLOADABLE` en `downloader.py`). Lo que no esté ahí no genera fila en `media_cache` y
+  se queda con el iframe. De Instagram baja alrededor de la mitad: el resto pide login o son
+  fotos, y lo que baja viene en VP9, no en h264, así que Safari no lo reproduce
+- Un post sin vídeo (fotos de TikTok, carrusel de Instagram, tuit sin vídeo) se marca
+  `slideshow`, no `failed`: no es un error, el frontend usa el iframe
 - 480p max para mantener tamaño pequeño
 - Metadata extraída: uploader, view_count, like_count, comment_count, duration
 - Almacenado en `MediaCache` table con estado (pending/ready/failed)
