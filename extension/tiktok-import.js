@@ -214,21 +214,44 @@
 
   // ── Init ──────────────────────────────────────────────────────────────────
 
-  // Only run on profile/liked/favorites pages that contain an @username in the URL.
-  // Skip the main feed, for-you page, etc. — the MutationObserver + querySelectorAll
-  // combination is too heavy for TikTok's SPA on pages with constant DOM churn.
-  if (!window.location.href.includes('/@')) return;
+  // Only act on profile / liked / favourites pages, the ones with an @username
+  // in the URL. The feed and the for-you page churn the DOM constantly and the
+  // querySelectorAll sweep below is too heavy for them.
+  const onProfilePage = () => window.location.href.includes('/@');
+
+  function removePanel() {
+    if (!panel || isImporting) return;
+    panel.remove();
+    panel = null;
+    statusEl = null;
+    importBtn = null;
+    countEl = null;
+  }
+
+  // TikTok is a single-page app: walking from the feed to your saved videos
+  // swaps the content without reloading the document. Checking the URL once at
+  // load time therefore left the panel missing on every page you reached by
+  // clicking rather than by opening directly — the reason it only turned up
+  // after a refresh. Re-check on every tick instead, and reset when the path
+  // changes so one profile's harvest never leaks into the next.
+  let lastPath = window.location.pathname;
+
+  function tick() {
+    if (window.location.pathname !== lastPath) {
+      lastPath = window.location.pathname;
+      passiveCollected.clear();
+      if (!onProfilePage()) removePanel();
+    }
+    if (!onProfilePage()) return;
+    passiveHarvest();
+    if (document.querySelector('a[href*="/video/"]') && !panel) createPanel();
+  }
 
   function init() {
-    passiveHarvest();
-    if (document.querySelector('a[href*="/video/"]')) createPanel();
-
-    // Light polling — avoids attaching a MutationObserver to the entire document,
-    // which caused TikTok to lag/break on high-mutation pages.
-    setInterval(() => {
-      passiveHarvest();
-      if (document.querySelector('a[href*="/video/"]') && !panel) createPanel();
-    }, 2000);
+    tick();
+    // Light polling — attaching a MutationObserver to the whole document made
+    // TikTok lag and break on high-mutation pages.
+    setInterval(tick, 2000);
   }
 
   if (document.readyState === 'loading') {

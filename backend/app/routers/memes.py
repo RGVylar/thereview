@@ -1,3 +1,4 @@
+import json
 import re
 import urllib.error
 import urllib.parse
@@ -12,7 +13,7 @@ from sqlalchemy.orm import Session as DBSession
 
 from app.auth import get_current_user
 from app.database import get_db
-from app.models import Meme, User, Vote, SuperFavorite, Session, SessionMeme, SessionUser
+from app.models import Meme, MediaCache, User, Vote, SuperFavorite, Session, SessionMeme, SessionUser
 from app.schemas import DeadCheckRequest, DeadCheckResponse, MemeBatchCreate, MemeBatchResult, MemeCreate, MemeList, MemeOut
 from app.thumbnails import batch_embed_thumbnails
 from app.urlnorm import canonical_url
@@ -155,7 +156,42 @@ def list_my_memes(
         .limit(per_page)
         .all()
     )
-    return {"items": items, "total": total, "page": page, "per_page": per_page}
+
+    # Dress each card with what the download already told us: the title yt-dlp
+    # read, and whether we hold a poster. Showing a bare URL told you nothing
+    # about which memes are downloaded and which are not, and TikTok's oEmbed
+    # no longer returns a thumbnail to fall back on.
+    cache = {
+        row.meme_id: row
+        for row in db.query(MediaCache).filter(
+            MediaCache.meme_id.in_([m.id for m in items])
+        ).all()
+    } if items else {}
+
+    out = []
+    for meme in items:
+        row = cache.get(meme.id)
+        meta = {}
+        if row and row.dl_metadata:
+            try:
+                meta = json.loads(row.dl_metadata)
+            except ValueError:
+                meta = {}
+        out.append(
+            MemeOut(
+                id=meme.id,
+                url=str(meme.url),
+                user_id=meme.user_id,
+                reviewed_at=meme.reviewed_at,
+                created_at=meme.created_at,
+                title=(meta.get("title") or "").strip() or None,
+                uploader=(meta.get("uploader") or "").strip() or None,
+                has_poster=poster_path(meme.id).exists(),
+                media_status=row.status if row else None,
+            )
+        )
+
+    return {"items": out, "total": total, "page": page, "per_page": per_page}
 
 
 @router.delete("/all", status_code=status.HTTP_204_NO_CONTENT)

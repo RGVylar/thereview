@@ -41,6 +41,8 @@
 			list = list.filter(
 				(m) =>
 					(m.url || '').toLowerCase().includes(q) ||
+					(m.title || '').toLowerCase().includes(q) ||
+					(m.uploader || '').toLowerCase().includes(q) ||
 					(m.embed?.type || '').toLowerCase().includes(q)
 			);
 		}
@@ -525,7 +527,7 @@
 			<span class="search-icon">🔍</span>
 			<input
 				bind:value={searchQuery}
-				placeholder="Buscar por plataforma o URL…"
+				placeholder="Buscar por título, autor o URL…"
 				class="search-input"
 			/>
 		</div>
@@ -564,10 +566,27 @@
 							background: linear-gradient(135deg, {meta.accent}33, {meta.accent}11), radial-gradient(circle at 30% 30%, rgba(255,255,255,0.1), transparent 60%);
 						"
 					>
-						<span class="thumb-glyph">{meta.glyph}</span>
+						{#if meme.has_poster}
+							<img class="thumb-poster" src="/api/memes/{meme.id}/poster?token={authVal?.token}" alt="" loading="lazy" />
+						{:else}
+							<span class="thumb-glyph">{meta.glyph}</span>
+						{/if}
 
 						<!-- Platform badge (top-left) -->
 						<span class="platform-badge">{meta.label}</span>
+
+						<!-- Download state (bottom-left) -->
+						{#if meme.media_status}
+							{@const dl = ({
+								ready:     { icon: '⬇', text: 'descargado', color: 'var(--teal)' },
+								pending:   { icon: '⏳', text: 'descargando', color: 'var(--gold)' },
+								failed:    { icon: '⚠', text: 'sin vídeo',   color: 'var(--coral-bright)' },
+								slideshow: { icon: '🖼', text: 'fotos',       color: 'var(--text-soft)' }
+							})[meme.media_status]}
+							{#if dl}
+								<span class="dl-badge" style="color:{dl.color}">{dl.icon} {dl.text}</span>
+							{/if}
+						{/if}
 
 						<!-- Review status badge (top-right) -->
 						<span
@@ -584,9 +603,11 @@
 
 					<!-- Info -->
 					<div class="meme-info">
-						<p class="meme-url">{meme.url}</p>
+						<p class="meme-title" title={meme.title || meme.url}>{meme.title || meme.url}</p>
 						<div class="meme-meta-row">
-							<span class="muted mono" style="font-size:0.72rem">{new Date(meme.created_at).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: '2-digit' })}</span>
+							<span class="muted mono" style="font-size:0.72rem">
+								{meme.uploader ? '@' + meme.uploader : new Date(meme.created_at).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: '2-digit' })}
+							</span>
 							<button class="delete-btn" onclick={() => deleteMeme(meme.id)} aria-label="Eliminar meme">✕</button>
 						</div>
 					</div>
@@ -931,13 +952,35 @@
 		flex-direction: column;
 		gap: 0.35rem;
 	}
-	.meme-url {
+	.meme-url, .meme-title {
 		font-size: 0.8rem;
 		color: var(--text-soft);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		margin: 0;
+	}
+	.meme-title {
+		color: var(--text);
+		font-weight: 500;
+	}
+	.thumb-poster {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+	.dl-badge {
+		position: absolute;
+		left: 8px;
+		bottom: 8px;
+		font-size: 0.65rem;
+		padding: 2px 7px;
+		border-radius: 7px;
+		background: rgba(0,0,0,0.55);
+		backdrop-filter: blur(6px);
+		-webkit-backdrop-filter: blur(6px);
 	}
 	.meme-meta-row {
 		display: flex;

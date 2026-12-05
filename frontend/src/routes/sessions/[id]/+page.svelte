@@ -846,7 +846,8 @@
 	let playoffPairs = $state([]);
 	let playoffIdx = $state(0);
 	let playoffVotes = $state({});   // {pairIdx: {userId: 'a'|'b'}}
-	let playoffResults = $state({}); // {pairIdx: 'a'|'b'}
+	let playoffResults = $state({}); // {pairIdx: 'a'|'b'|'tie'}
+	let playoffDone = $state(false);
 
 	function detectTiesInEntries(entries) {
 		// Pair off each run of equal scores two at a time. Comparing every
@@ -867,6 +868,14 @@
 	}
 
 	function startPlayoffOrRanking() {
+		// Finishing the session runs this again, but by then the duels have
+		// usually been settled on the way to the ranking. Replaying them would
+		// throw those results away and ask everyone to vote the same pairs a
+		// second time.
+		if (playoffDone) {
+			view = 'ranking';
+			return;
+		}
 		const top5 = ranking.slice(0, 5);
 		const cringe = ranking.length > 5
 			? ranking.slice(-5).filter(b => !top5.find(t => t.meme_id === b.meme_id))
@@ -879,6 +888,7 @@
 			playoffResults = {};
 			view = 'playoff';
 		} else {
+			playoffDone = true;
 			view = 'ranking';
 		}
 	}
@@ -917,6 +927,7 @@
 			if (playoffIdx < playoffPairs.length - 1) {
 				playoffIdx++;
 			} else {
+				playoffDone = true;
 				view = 'ranking';
 			}
 		}, 1400);

@@ -41,6 +41,10 @@ class MemeOut(BaseModel):
     user_id: int
     reviewed_at: datetime | None
     created_at: datetime
+    title: str | None = None          # from the yt-dlp metadata we already store
+    uploader: str | None = None
+    has_poster: bool = False          # a still we cut ourselves; also means "downloaded"
+    media_status: str | None = None   # pending | ready | failed | slideshow | None
 
     model_config = {"from_attributes": True}
 
