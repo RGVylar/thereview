@@ -99,16 +99,28 @@
 	// unlike mute, which is part of the synced playback state.
 	let localVideoVolume = $state(1);
 	let localVideoGain = null;   // GainNode, once the Web Audio graph is up
+	// The emotes are a second source entirely — annoyfy's soundboard, played as
+	// loose Audio objects — so they get their own level.  Shouting over the
+	// meme and turning the meme down are different problems.
+	let emoteVolume = $state(1);
 	let volumeRestored = false;
+
+	function _storedLevel(key) {
+		try {
+			const raw = localStorage.getItem(key);
+			const v = raw === null ? NaN : parseFloat(raw);
+			if (v >= 0 && v <= 1) return v;
+		} catch {}
+		return null;
+	}
 
 	function restoreVolume() {
 		if (volumeRestored) return;
 		volumeRestored = true;
-		try {
-			const raw = localStorage.getItem('tr_volume');
-			const v = raw === null ? NaN : parseFloat(raw);
-			if (v >= 0 && v <= 1) localVideoVolume = v;
-		} catch {}
+		const meme = _storedLevel('tr_volume');
+		if (meme !== null) localVideoVolume = meme;
+		const emote = _storedLevel('tr_emote_volume');
+		if (emote !== null) emoteVolume = emote;
 	}
 
 	// The compressor flattens loudness, so the level belongs after it: once the
@@ -127,6 +139,16 @@
 		localVideoVolume = v;
 		try { localStorage.setItem('tr_volume', String(v)); } catch {}
 		applyVolume();
+	}
+
+	function setEmoteVolume(v) {
+		emoteVolume = v;
+		try { localStorage.setItem('tr_emote_volume', String(v)); } catch {}
+		// Whatever is already playing follows the slider, or dragging it down
+		// would do nothing about the sound you are dragging it down for.
+		for (const audio of emoteSounds) {
+			try { audio.volume = v; } catch {}
+		}
 	}
 
 	/**
@@ -673,6 +695,7 @@
 	);
 
 	async function loadEmotes() {
+		restoreVolume();   // emotes play with no <video> around to restore it
 		try {
 			emotes = await api('/api/emotes', { token: authVal.token });
 		} catch {
@@ -701,13 +724,38 @@
 		spawnEmoji(key, authVal?.user?.display_name ?? '');
 	}
 
+	// Every tap makes its own Audio and then nobody holds it, so a long annoyfy
+	// sound — or five of them at once — talks over the meme with no way to shut
+	// it up.  Keep them while they play so one button can stop the lot.
+	let emoteSounds = new Set();
+	let emoteSoundsPlaying = $state(0);
+
 	function playEmojiSound(key) {
 		const src = buttonFor(key)?.sound;
 		if (!src) return;
 		try {
 			const audio = new Audio(src);
-			audio.play().catch(() => {});
+			audio.volume = emoteVolume;
+			const drop = () => {
+				emoteSounds.delete(audio);
+				emoteSoundsPlaying = emoteSounds.size;
+			};
+			emoteSounds.add(audio);
+			emoteSoundsPlaying = emoteSounds.size;
+			audio.addEventListener('ended', drop, { once: true });
+			audio.addEventListener('error', drop, { once: true });
+			audio.play().catch(drop);
 		} catch {}
+	}
+
+	// Yours only: it silences what is playing on this machine and sends
+	// nothing, the same as the two levels.
+	function stopEmoteSounds() {
+		for (const audio of emoteSounds) {
+			try { audio.pause(); audio.currentTime = 0; } catch {}
+		}
+		emoteSounds.clear();
+		emoteSoundsPlaying = 0;
 	}
 
 	function spawnEmoji(key, user) {
@@ -1355,6 +1403,15 @@
 								</button>
 							{/each}
 						</div>
+						<div class="audio-panel audio-panel-lobby">
+							<div class="audio-row">
+								<button class="audio-btn" onclick={stopEmoteSounds} disabled={emoteSoundsPlaying === 0} title="Parar los sonidos" aria-label="Parar los sonidos">⏹</button>
+								<span class="audio-label">Emotes</span>
+								<input class="vol-slider" type="range" min="0" max="1" step="0.05" value={emoteVolume}
+									aria-label="Volumen de los emotes" oninput={(e) => setEmoteVolume(parseFloat(e.currentTarget.value))} />
+								<span class="audio-pct">{Math.round(emoteVolume * 100)}%</span>
+							</div>
+						</div>
 					</div>
 				{/if}
 
@@ -1527,22 +1584,29 @@
 									<button class="btn-icon btn-glass hud-icon-btn" onclick={() => { if (localVideoEl) { localVideoEl.paused ? localVideoEl.play() : localVideoEl.pause(); } }}>
 										{isPlaying ? '⏸' : '▶'}
 									</button>
-									<button class="btn-icon btn-glass hud-icon-btn" class:hud-muted={localVideoMuted} onclick={() => { if (localVideoEl) { localVideoEl.muted = !localVideoEl.muted; } }}>
-										{localVideoMuted ? '🔇' : '🔊'}
-									</button>
 									<button class="btn-icon btn-glass hud-icon-btn" class:loop-active={localVideoLoop} title={localVideoLoop ? 'Loop ON' : 'Loop OFF'} onclick={() => { localVideoLoop = !localVideoLoop; }}>
 										🔁
 									</button>
-									<input
-										class="vol-slider"
-										type="range" min="0" max="1" step="0.05"
-										value={localVideoVolume}
-										aria-label="Volumen"
-										title="Volumen {Math.round(localVideoVolume * 100)}%"
-										oninput={(e) => setVolume(parseFloat(e.currentTarget.value))}
-									/>
 								</div>
 							{/if}
+							<div class="audio-panel">
+								{#if isLocalVideo}
+									<div class="audio-row">
+										<button class="audio-btn" class:audio-btn-off={localVideoMuted} onclick={() => { if (localVideoEl) { localVideoEl.muted = !localVideoEl.muted; } }} title={localVideoMuted ? 'Quitar el silencio' : 'Silenciar'} aria-label="Silenciar el meme">{localVideoMuted ? '🔇' : '🔊'}</button>
+										<span class="audio-label">Meme</span>
+										<input class="vol-slider" type="range" min="0" max="1" step="0.05" value={localVideoVolume}
+											aria-label="Volumen del meme" oninput={(e) => setVolume(parseFloat(e.currentTarget.value))} />
+										<span class="audio-pct">{Math.round(localVideoVolume * 100)}%</span>
+									</div>
+								{/if}
+								<div class="audio-row">
+									<button class="audio-btn" onclick={stopEmoteSounds} disabled={emoteSoundsPlaying === 0} title="Parar los sonidos" aria-label="Parar los sonidos">⏹</button>
+									<span class="audio-label">Emotes</span>
+									<input class="vol-slider" type="range" min="0" max="1" step="0.05" value={emoteVolume}
+										aria-label="Volumen de los emotes" oninput={(e) => setEmoteVolume(parseFloat(e.currentTarget.value))} />
+									<span class="audio-pct">{Math.round(emoteVolume * 100)}%</span>
+								</div>
+							</div>
 							<div class="sl-fun-row">
 								{#each funButtons as b (b.key)}
 									<button class="fun-btn" onclick={() => sendFunTap(b.key)} title={b.title}>
@@ -4726,14 +4790,60 @@
 		justify-content: center;
 		flex-shrink: 0;
 	}
-	.hud-muted { color: var(--coral) !important; }
 	.loop-active { color: var(--teal) !important; border-color: rgba(94,227,210,0.4) !important; }
 	.hud-next-auto { opacity: 0.75; }
+
+	.audio-panel {
+		display: flex;
+		flex-direction: column;
+		gap: 0.3rem;
+		padding: 0.45rem 0.55rem;
+		border-radius: 12px;
+		background: rgba(255,255,255,0.04);
+		border: 1px solid rgba(255,255,255,0.08);
+	}
+	.audio-panel-lobby { max-width: 320px; margin: 0.6rem auto 0; }
+	.audio-row { display: flex; align-items: center; gap: 0.45rem; }
+	.audio-btn {
+		flex: none;
+		width: 24px;
+		height: 24px;
+		display: grid;
+		place-items: center;
+		border-radius: 8px;
+		border: 1px solid rgba(255,255,255,0.12);
+		background: rgba(255,255,255,0.05);
+		color: inherit;
+		font-size: 0.72rem;
+		line-height: 1;
+		cursor: pointer;
+	}
+	.audio-btn:hover:not(:disabled) { background: rgba(255,255,255,0.1); }
+	.audio-btn:disabled { opacity: 0.3; cursor: default; }
+	.audio-btn-off { color: var(--coral); border-color: rgba(255,84,112,0.4); }
+	.audio-label {
+		flex: none;
+		width: 48px;
+		font-size: 0.6rem;
+		font-weight: 600;
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		color: var(--text-muted);
+	}
+	.audio-pct {
+		flex: none;
+		width: 32px;
+		text-align: right;
+		font-size: 0.62rem;
+		font-variant-numeric: tabular-nums;
+		color: var(--text-muted);
+	}
 
 	.vol-slider {
 		-webkit-appearance: none;
 		appearance: none;
-		width: 72px;
+		flex: 1;
+		min-width: 0;
 		height: 4px;
 		align-self: center;
 		border-radius: 999px;
