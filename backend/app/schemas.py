@@ -169,3 +169,13 @@ class RankingEntry(BaseModel):
     vote_count: int
     thumbnail_url: str | None = None
     has_poster: bool = False
+
+
+class RankingPage(BaseModel):
+    """A slice of the ranking, plus how much it was sliced out of."""
+
+    entries: list[RankingEntry]
+    # Memes with at least one vote, downloads that failed left out.  The page
+    # only ever holds the top and bottom few, so counting what came back would
+    # answer "how many did we rank?" with the size of the slice.
+    ranked_count: int

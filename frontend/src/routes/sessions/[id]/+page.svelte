@@ -14,6 +14,10 @@
 	let session = $state(null);
 	let votes = $state([]);
 	let ranking = $state([]);
+	// How many memes the ranking was drawn from.  `ranking` only ever holds the
+	// top and bottom few, so its length answered "memes votados" with 10 every
+	// time, whatever the session had.
+	let rankedCount = $state(0);
 	let currentIndex = $state(0);
 	let error = $state('');
 	let view = $state('presentation'); // 'presentation' | 'ranking'
@@ -426,7 +430,7 @@
 					syncMessage = `⏹ ${msg.user} ha parado los sonidos`;
 					setTimeout(() => { syncMessage = ''; }, 3000);
 				} else if (msg.type === 'show_ranking') {
-					ranking = await api(`/api/sessions/${session.id}/votes/ranking?top=5&bottom=5`, { token: authVal.token });
+					await loadRanking(session.id);
 					startPlayoffOrRanking();
 				} else if (msg.type === 'note_update') {
 					noteText = msg.text;
@@ -574,7 +578,7 @@
 			// Restore emoji reaction counts from localStorage (persisted across reloads)
 			_loadEmojiCounts(session.id);
 			if (session.status === 'finished') {
-				ranking = await api(`/api/sessions/${id}/votes/ranking?top=5&bottom=5`, { token: authVal.token });
+				await loadRanking(id);
 				view = 'ranking';
 			}
 			if (session.status === 'pending' || session.status === 'active') {
@@ -798,7 +802,7 @@
 				method: 'POST',
 				token: authVal.token
 			});
-			ranking = await api(`/api/sessions/${session.id}/votes/ranking?top=5&bottom=5`, { token: authVal.token });
+			await loadRanking(session.id);
 			startPlayoffOrRanking();
 			if (timerInterval) clearInterval(timerInterval);
 		} catch (e) {
@@ -941,6 +945,12 @@
 				ws.send(JSON.stringify({ type: 'navigate', index: currentIndex }));
 			}
 		}
+	}
+
+	async function loadRanking(sessionId) {
+		const page = await api(`/api/sessions/${sessionId}/votes/ranking?top=5&bottom=5`, { token: authVal.token });
+		ranking = page.entries;
+		rankedCount = page.ranked_count;
 	}
 
 	function getMemeVoteTotal(memeId) {
@@ -1122,25 +1132,6 @@
 		}, 250);
 	}
 
-	// ── Unique vote scores per user per session ───────────────────────────────
-	// Returns the set of values this user has used for OTHER memes (not memeId)
-	function getUsedOtherScores(memeId) {
-		return new Set(
-			votes.filter(v => v.user_id === authVal.user?.id && v.meme_id !== memeId).map(v => v.value)
-		);
-	}
-
-	// Snap to nearest available score if value is already taken by another vote
-	function resolveScore(value, memeId, total) {
-		const taken = getUsedOtherScores(memeId);
-		if (!taken.has(value)) return value;
-		for (let d = 1; d <= total; d++) {
-			if (!taken.has(value + d) && value + d <= total) return value + d;
-			if (!taken.has(value - d) && value - d >= 0) return value - d;
-		}
-		return value; // fallback (all taken — shouldn't happen)
-	}
-
 	// ── Vote density heatmap ─────────────────────────────────────────────────
 	/**
 	 * Classic jet-style color: 0=dark→blue→cyan→yellow→red=1
@@ -1196,7 +1187,7 @@
 
 	// ── Show ranking (shared with WS) ─────────────────────────────────────────
 	async function showRanking() {
-		ranking = await api(`/api/sessions/${session.id}/votes/ranking?top=5&bottom=5`, { token: authVal.token });
+		await loadRanking(session.id);
 		if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'show_ranking' }));
 		startPlayoffOrRanking();
 	}
@@ -1467,7 +1458,6 @@
 				{@const totalMemes = session.session_memes.length}
 				{@const sliderVal = myVote?.value ?? null}
 				{@const rankPct = sliderVal !== null ? sliderVal / totalMemes : null}
-				{@const usedOther = getUsedOtherScores(sm.meme.id)}
 				{@const isVertical = embed.type === 'tiktok' || embed.type === 'instagram'}
 				{@const isLocalVideo = mediaStatus[String(sm.meme.id)]?.status === 'ready'}
 				{@const myId = authVal.user?.id}
@@ -1518,20 +1508,13 @@
 								max={totalMemes}
 								value={sliderVal ?? Math.round(totalMemes / 2)}
 								class="rank-slider pvb-slider"
-								onchange={(e) => {
-									const resolved = resolveScore(+e.target.value, sm.meme.id, totalMemes);
-									e.target.value = resolved;
-									castVote(sm.meme.id, resolved);
-								}}
+								onchange={(e) => castVote(sm.meme.id, +e.target.value)}
 							/>
 							{#each votes.filter(v => v.meme_id === sm.meme.id && v.user_id !== myId) as ov}
 								{@const participant = session.participants.find(p => p.id === ov.user_id)}
 								<span class="other-vote-dot" title="{participant?.display_name}: {ov.value}/{totalMemes}" style="left:{(ov.value/totalMemes)*100}%">
 									<span class="other-vote-initial">{participant?.display_name?.slice(0,1)??'?'}</span>
 								</span>
-							{/each}
-							{#each [...usedOther] as taken}
-								<span class="taken-tick" style="left:{(taken/totalMemes)*100}%"></span>
 							{/each}
 						</div>
 						<span class="pvb-emoji">🏆</span>
@@ -1894,7 +1877,7 @@
 
 					<div class="rv-stats">
 						<div class="rv-stat">
-							<div class="rv-stat-num">{ranking.length}</div>
+							<div class="rv-stat-num">{rankedCount}</div>
 							<div class="rv-stat-label">memes votados</div>
 						</div>
 						<div class="rv-stat">
@@ -3216,18 +3199,6 @@
 	}
 
 	/* ── Used-score ticks ── */
-	.taken-tick {
-		position: absolute;
-		top: -3px;
-		width: 3px;
-		height: 20px;
-		background: rgba(229,62,62,0.55);
-		border-radius: 2px;
-		transform: translateX(-50%);
-		pointer-events: none;
-		z-index: 1;
-	}
-
 	/* ── Duplicate badge ── */
 	.dup-badge {
 		display: inline-block;
