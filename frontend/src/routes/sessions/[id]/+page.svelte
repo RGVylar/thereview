@@ -103,27 +103,20 @@
 	// loose Audio objects — so they get their own level.  Shouting over the
 	// meme and turning the meme down are different problems.
 	let emoteVolume = $state(1);
-	let volumeRestored = false;
 
-	function _storedLevel(key) {
+	// Both start full on every load, on purpose.  These used to be remembered,
+	// and a level nudged down on a cramped slider came back on the next reload
+	// as a session that simply had no sound, with nothing on screen explaining
+	// why.  Turning something down is about the meme in front of you; it is
+	// not worth carrying into a session you are opening hours later.
+	let _forgotStoredLevels = false;
+	function forgetStoredLevels() {
+		if (_forgotStoredLevels) return;
+		_forgotStoredLevels = true;
 		try {
-			const raw = localStorage.getItem(key);
-			const v = raw === null ? NaN : parseFloat(raw);
-			// Deliberately above 0: silence is a thing you choose for the meme
-			// in front of you, not something a session should open with and
-			// leave you wondering why nothing plays.
-			if (v > 0 && v <= 1) return v;
+			localStorage.removeItem('tr_volume');
+			localStorage.removeItem('tr_emote_volume');
 		} catch {}
-		return null;
-	}
-
-	function restoreVolume() {
-		if (volumeRestored) return;
-		volumeRestored = true;
-		const meme = _storedLevel('tr_volume');
-		if (meme !== null) localVideoVolume = meme;
-		const emote = _storedLevel('tr_emote_volume');
-		if (emote !== null) emoteVolume = emote;
 	}
 
 	// The compressor flattens loudness, so the level belongs after it: once the
@@ -140,13 +133,11 @@
 
 	function setVolume(v) {
 		localVideoVolume = v;
-		try { localStorage.setItem('tr_volume', String(v)); } catch {}
 		applyVolume();
 	}
 
 	function setEmoteVolume(v) {
 		emoteVolume = v;
-		try { localStorage.setItem('tr_emote_volume', String(v)); } catch {}
 		// Whatever is already playing follows the slider, or dragging it down
 		// would do nothing about the sound you are dragging it down for.
 		for (const audio of emoteSounds) {
@@ -164,7 +155,6 @@
 	function localVideoSync(node) {
 		localVideoEl = node;
 		localVideoGain = null;   // this element has no graph yet
-		restoreVolume();
 		node.volume = localVideoVolume;
 		let suppressed = false; // true while we are applying a remote command
 		let audioSetup = false;
@@ -702,7 +692,7 @@
 	);
 
 	async function loadEmotes() {
-		restoreVolume();   // emotes play with no <video> around to restore it
+		forgetStoredLevels();   // clear what older builds left behind
 		try {
 			emotes = await api('/api/emotes', { token: authVal.token });
 		} catch {
