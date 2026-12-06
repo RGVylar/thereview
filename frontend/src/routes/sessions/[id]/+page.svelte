@@ -2168,8 +2168,16 @@
 						{#if Object.keys(emojiCounts).length > 0}
 							<div class="rv-reactions">
 								<span class="rv-eyebrow" style="font-size:0.6rem">Reacciones</span>
-								{#each Object.entries(emojiCounts).sort((a, b) => b[1] - a[1]) as [emoji, count]}
-									<span class="rv-reaction-item">{emoji}<strong>{count}</strong></span>
+								{#each Object.entries(emojiCounts).sort((a, b) => b[1] - a[1]) as [key, count]}
+									{@const emote = buttonFor(key)}
+									<span class="rv-reaction-item" title="{emote?.title ?? key}">
+										{#if emote?.image}
+											<img src={emote.image} alt={emote.title} />
+										{:else}
+											{labelFor(key)}
+										{/if}
+										<strong>{count}</strong>
+									</span>
 								{/each}
 							</div>
 						{/if}
@@ -4075,6 +4083,12 @@
 		border: 1px solid rgba(255, 255, 255, 0.08);
 		border-radius: 8px;
 		padding: 2px 8px;
+	}
+	.rv-reaction-item img {
+		width: 20px;
+		height: 20px;
+		object-fit: cover;
+		border-radius: 5px;
 	}
 	.rv-reaction-item strong {
 		font-size: 0.75rem;
