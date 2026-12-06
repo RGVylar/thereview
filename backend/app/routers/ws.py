@@ -207,6 +207,16 @@ async def session_ws(websocket: WebSocket, session_id: int, token: str = Query(.
                     {"type": "fun_tap", "emoji": msg.get("emoji", "👋"), "user": display_name},
                 )
 
+            elif msg_type == "stop_sounds":
+                # The soundboard plays in every browser at once, so somebody
+                # setting off a long one over the meme is everyone's problem:
+                # the stop reaches the room, not just whoever pressed it.
+                await _broadcast(
+                    session_id,
+                    {"type": "stop_sounds", "user": display_name},
+                    exclude_uid=user_id,  # the sender has already gone quiet
+                )
+
             elif msg_type == "note_update":
                 await _broadcast(
                     session_id,

@@ -109,7 +109,10 @@
 		try {
 			const raw = localStorage.getItem(key);
 			const v = raw === null ? NaN : parseFloat(raw);
-			if (v >= 0 && v <= 1) return v;
+			// Deliberately above 0: silence is a thing you choose for the meme
+			// in front of you, not something a session should open with and
+			// leave you wondering why nothing plays.
+			if (v > 0 && v <= 1) return v;
 		} catch {}
 		return null;
 	}
@@ -428,6 +431,10 @@
 					emojiCounts = { ...emojiCounts, [msg.emoji]: (emojiCounts[msg.emoji] || 0) + 1 };
 					if (session?.id) _saveEmojiCounts(session.id, emojiCounts);
 					spawnEmoji(msg.emoji, msg.user);
+				} else if (msg.type === 'stop_sounds') {
+					silenceEmoteSounds();
+					syncMessage = `⏹ ${msg.user} ha parado los sonidos`;
+					setTimeout(() => { syncMessage = ''; }, 3000);
 				} else if (msg.type === 'show_ranking') {
 					ranking = await api(`/api/sessions/${session.id}/votes/ranking?top=5&bottom=5`, { token: authVal.token });
 					startPlayoffOrRanking();
@@ -715,12 +722,16 @@
 	}
 
 	function sendFunTap(key) {
-		playEmojiSound(key);
+		// The hub echoes fun_tap to everyone, the sender included, so let that
+		// one copy do the work: playing it here as well meant hearing your own
+		// emote twice, over itself, and watching it float up twice.
 		if (ws?.readyState === WebSocket.OPEN) {
 			// The wire field stays "emoji" so the hub needs no change; it now
 			// carries either an emoji or an `annoyfy:<id>` key.
 			ws.send(JSON.stringify({ type: 'fun_tap', emoji: key }));
+			return;
 		}
+		playEmojiSound(key);
 		spawnEmoji(key, authVal?.user?.display_name ?? '');
 	}
 
@@ -728,7 +739,6 @@
 	// sound — or five of them at once — talks over the meme with no way to shut
 	// it up.  Keep them while they play so one button can stop the lot.
 	let emoteSounds = new Set();
-	let emoteSoundsPlaying = $state(0);
 
 	function playEmojiSound(key) {
 		const src = buttonFor(key)?.sound;
@@ -736,26 +746,29 @@
 		try {
 			const audio = new Audio(src);
 			audio.volume = emoteVolume;
-			const drop = () => {
-				emoteSounds.delete(audio);
-				emoteSoundsPlaying = emoteSounds.size;
-			};
+			const drop = () => emoteSounds.delete(audio);
 			emoteSounds.add(audio);
-			emoteSoundsPlaying = emoteSounds.size;
 			audio.addEventListener('ended', drop, { once: true });
 			audio.addEventListener('error', drop, { once: true });
 			audio.play().catch(drop);
 		} catch {}
 	}
 
-	// Yours only: it silences what is playing on this machine and sends
-	// nothing, the same as the two levels.
-	function stopEmoteSounds() {
+	function silenceEmoteSounds() {
 		for (const audio of emoteSounds) {
 			try { audio.pause(); audio.currentTime = 0; } catch {}
 		}
 		emoteSounds.clear();
-		emoteSoundsPlaying = 0;
+	}
+
+	// Unlike the levels, this one is not yours alone: the tap that started the
+	// sound played it in everybody's browser, so stopping it only here would
+	// leave the rest of the room still listening to it.
+	function stopEmoteSounds() {
+		silenceEmoteSounds();
+		if (ws?.readyState === WebSocket.OPEN) {
+			ws.send(JSON.stringify({ type: 'stop_sounds' }));
+		}
 	}
 
 	function spawnEmoji(key, user) {
@@ -1405,9 +1418,10 @@
 						</div>
 						<div class="audio-panel audio-panel-lobby">
 							<div class="audio-row">
-								<button class="audio-btn" onclick={stopEmoteSounds} disabled={emoteSoundsPlaying === 0} title="Parar los sonidos" aria-label="Parar los sonidos">⏹</button>
+								<button class="audio-btn" onclick={stopEmoteSounds} title="Parar los sonidos en toda la sala" aria-label="Parar los sonidos en toda la sala">⏹</button>
 								<span class="audio-label">Emotes</span>
 								<input class="vol-slider" type="range" min="0" max="1" step="0.05" value={emoteVolume}
+	style="--fill:{Math.round(emoteVolume * 100)}%"
 									aria-label="Volumen de los emotes" oninput={(e) => setEmoteVolume(parseFloat(e.currentTarget.value))} />
 								<span class="audio-pct">{Math.round(emoteVolume * 100)}%</span>
 							</div>
@@ -1595,14 +1609,16 @@
 										<button class="audio-btn" class:audio-btn-off={localVideoMuted} onclick={() => { if (localVideoEl) { localVideoEl.muted = !localVideoEl.muted; } }} title={localVideoMuted ? 'Quitar el silencio' : 'Silenciar'} aria-label="Silenciar el meme">{localVideoMuted ? '🔇' : '🔊'}</button>
 										<span class="audio-label">Meme</span>
 										<input class="vol-slider" type="range" min="0" max="1" step="0.05" value={localVideoVolume}
+											style="--fill:{Math.round(localVideoVolume * 100)}%"
 											aria-label="Volumen del meme" oninput={(e) => setVolume(parseFloat(e.currentTarget.value))} />
 										<span class="audio-pct">{Math.round(localVideoVolume * 100)}%</span>
 									</div>
 								{/if}
 								<div class="audio-row">
-									<button class="audio-btn" onclick={stopEmoteSounds} disabled={emoteSoundsPlaying === 0} title="Parar los sonidos" aria-label="Parar los sonidos">⏹</button>
+									<button class="audio-btn" onclick={stopEmoteSounds} title="Parar los sonidos en toda la sala" aria-label="Parar los sonidos en toda la sala">⏹</button>
 									<span class="audio-label">Emotes</span>
 									<input class="vol-slider" type="range" min="0" max="1" step="0.05" value={emoteVolume}
+	style="--fill:{Math.round(emoteVolume * 100)}%"
 										aria-label="Volumen de los emotes" oninput={(e) => setEmoteVolume(parseFloat(e.currentTarget.value))} />
 									<span class="audio-pct">{Math.round(emoteVolume * 100)}%</span>
 								</div>
@@ -4803,7 +4819,7 @@
 		border: 1px solid rgba(255,255,255,0.08);
 	}
 	.audio-panel-lobby { max-width: 320px; margin: 0.6rem auto 0; }
-	.audio-row { display: flex; align-items: center; gap: 0.45rem; }
+	.audio-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
 	.audio-btn {
 		flex: none;
 		width: 24px;
@@ -4823,7 +4839,7 @@
 	.audio-btn-off { color: var(--coral); border-color: rgba(255,84,112,0.4); }
 	.audio-label {
 		flex: none;
-		width: 48px;
+		width: 44px;
 		font-size: 0.6rem;
 		font-weight: 600;
 		letter-spacing: 0.05em;
@@ -4839,30 +4855,37 @@
 		color: var(--text-muted);
 	}
 
+	/* A narrow HUD column squeezed this down to a track barely wider than its
+	   own thumb, where one stray click dropped the level to nothing.  Hold a
+	   usable width and let the row wrap instead of shrinking the track away. */
 	.vol-slider {
 		-webkit-appearance: none;
 		appearance: none;
-		flex: 1;
-		min-width: 0;
-		height: 4px;
+		flex: 1 1 110px;
+		min-width: 110px;
+		height: 6px;
 		align-self: center;
 		border-radius: 999px;
-		background: rgba(255,255,255,0.18);
+		background: linear-gradient(
+			to right,
+			var(--teal) 0 var(--fill, 100%),
+			rgba(255,255,255,0.18) var(--fill, 100%) 100%
+		);
 		cursor: pointer;
 	}
 	.vol-slider::-webkit-slider-thumb {
 		-webkit-appearance: none;
 		appearance: none;
-		width: 12px;
-		height: 12px;
+		width: 14px;
+		height: 14px;
 		border-radius: 50%;
 		background: var(--teal);
 		border: none;
 		cursor: pointer;
 	}
 	.vol-slider::-moz-range-thumb {
-		width: 12px;
-		height: 12px;
+		width: 14px;
+		height: 14px;
 		border-radius: 50%;
 		background: var(--teal);
 		border: none;
