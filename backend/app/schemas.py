@@ -91,7 +91,10 @@ class SessionCreate(BaseModel):
     user_ids: list[int]
     meme_limit: int | None = None
     mix_mode: str = "shuffle"  # "shuffle" | "batched"
-    advance_mode: str = "vote"  # "vote" (todos deben votar next) | "free" (cualquiera avanza)
+    # Kept so old rows and clients still validate.  Nothing reads it any more:
+    # a session advances when everyone has voted the meme, and "Siguiente"
+    # moves the room on at once.
+    advance_mode: str = "vote"
     is_test: bool = False  # dry run: no memes are consumed
 
 

@@ -378,7 +378,6 @@
 				} else if (msg.type === 'navigate') {
 					cancelAutoNext();
 					currentIndex = msg.index;
-					nextVoters = [];
 					playbackStates = {};
 					autoplayReady = null;
 					if (session) savePosition(session.id, msg.index);
@@ -412,17 +411,6 @@
 					startPlayoffOrRanking();
 				} else if (msg.type === 'note_update') {
 					noteText = msg.text;
-				} else if (msg.type === 'next_vote') {
-					if (!nextVoters.includes(msg.user_id)) {
-						nextVoters = [...nextVoters, msg.user_id];
-					}
-					const sm = session?.session_memes?.[currentIndex];
-					const isOwner = sm?.meme.user_id === msg.user_id;
-					const allAgreed = isOwner || session.participants.every(p => nextVoters.includes(p.id));
-					if (allAgreed) {
-						nextVoters = [];
-						next();
-					}
 				} else if (msg.type === 'play_sync') {
 					// legacy — absorbed by playback system
 				} else if (msg.type === 'playback') {
@@ -882,7 +870,6 @@
 		if (currentIndex > 0) {
 			cancelAutoNext();
 			currentIndex--;
-			nextVoters = [];
 			playbackStates = {};
 			autoplayReady = null;
 			savePosition(session.id, currentIndex);
@@ -896,7 +883,6 @@
 		if (currentIndex < session.session_memes.length - 1) {
 			cancelAutoNext();
 			currentIndex++;
-			nextVoters = [];
 			playbackStates = {};
 			autoplayReady = null;
 			savePosition(session.id, currentIndex);
@@ -1083,33 +1069,6 @@
 				ws.send(JSON.stringify({ type: 'note_update', text }));
 			}
 		}, 250);
-	}
-
-	// ── Both-must-click-next ──────────────────────────────────────────────────
-	let nextVoters = $state([]); // user_ids who clicked "siguiente"
-
-	function voteNext() {
-		const uid = authVal.user?.id;
-		const sm = currentMeme();
-		if (!sm) return;
-		// Free mode: anyone can advance immediately — next() sends navigate directly
-		if (session.advance_mode === 'free') {
-			next();
-			return;
-		}
-		// Vote mode: meme submitter can skip alone, otherwise everyone must click
-		const isOwner = sm.meme.user_id === uid;
-		if (!nextVoters.includes(uid)) {
-			nextVoters = [...nextVoters, uid];
-			if (ws?.readyState === WebSocket.OPEN) {
-				ws.send(JSON.stringify({ type: 'next_vote' }));
-			}
-		}
-		const allAgreed = isOwner || session.participants.every(p => nextVoters.includes(p.id));
-		if (allAgreed) {
-			nextVoters = [];
-			next();
-		}
 	}
 
 	// ── Unique vote scores per user per session ───────────────────────────────
@@ -1596,7 +1555,7 @@
 								{#if currentIndex === session.session_memes.length - 1}
 									<button class="btn-glass sl-nav-btn" onclick={showRanking}>📊 Ranking</button>
 								{:else}
-									<button class="btn-primary sl-nav-btn" class:hud-next-ready={nextVoters.includes(myId)} class:hud-next-auto={autoNextMemeId === sm.meme.id} onclick={voteNext}>
+									<button class="btn-primary sl-nav-btn" class:hud-next-auto={autoNextMemeId === sm.meme.id} onclick={next}>
 										{autoNextMemeId === sm.meme.id ? 'Pasando…' : 'Siguiente ›'}
 									</button>
 								{/if}
@@ -4811,7 +4770,6 @@
 		border-color: rgba(94,227,210,0.35) !important;
 		color: var(--teal) !important;
 	}
-	.hud-next-ready { box-shadow: 0 0 0 3px rgba(94,227,210,0.35); }
 
 	/* Sidebar column */
 	.sesh-sidebar {
