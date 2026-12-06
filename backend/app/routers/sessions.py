@@ -11,7 +11,17 @@ from sqlalchemy.orm import Session as DBSession, joinedload
 from app.auth import get_current_user
 from app.database import get_db
 from app.downloader import delete_meme_media, download_and_update, ensure_media_row, get_session_progress, media_path
-from app.models import MediaCache, Meme, Session, SessionMeme, SessionStatus, SessionUser, SuperFavorite, User
+from app.models import (
+    MediaCache,
+    MediaStatus,
+    Meme,
+    Session,
+    SessionMeme,
+    SessionStatus,
+    SessionUser,
+    SuperFavorite,
+    User,
+)
 from app.schemas import SessionCreate, SessionDetail, SessionOut
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
@@ -32,6 +42,7 @@ def _session_to_out(session: Session, meme_count: int) -> SessionOut:
         created_by=session.created_by,
         created_at=session.created_at,
         started_at=session.started_at,
+        finished_at=session.finished_at,
         meme_limit=session.meme_limit,
         mix_mode=session.mix_mode,
         advance_mode=session.advance_mode,
@@ -83,11 +94,22 @@ def create_session(
         )
     ).all()
 
+    # A download that failed never plays: it puts an error where the video
+    # should be, the room scores the error, and that is what the bottom of the
+    # last ranking turned out to be made of.  They stay in the collection,
+    # unreviewed, but they do not go into a session.
+    failed_meme_ids = (
+        db.query(MediaCache.meme_id)
+        .filter(MediaCache.status == MediaStatus.FAILED.value)
+        .scalar_subquery()
+    )
+
     memes = (
         db.query(Meme)
         .filter(
             Meme.user_id.in_(user_ids),
             Meme.reviewed_at.is_(None),
+            Meme.id.notin_(failed_meme_ids),
             Meme.id.notin_(locked_meme_ids) if locked_meme_ids else True,
         )
         .all()
@@ -259,6 +281,7 @@ def get_session(
         created_by=session.created_by,
         created_at=session.created_at,
         started_at=session.started_at,
+        finished_at=session.finished_at,
         meme_limit=session.meme_limit,
         mix_mode=session.mix_mode,
         advance_mode=session.advance_mode,
@@ -327,6 +350,7 @@ def finish_session(
         ).update({"reviewed_at": now}, synchronize_session="fetch")
 
     session.status = SessionStatus.FINISHED
+    session.finished_at = datetime.now(timezone.utc)
     db.commit()
 
     # A reviewed meme will never be shown again, so its download can go.

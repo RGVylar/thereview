@@ -26,6 +26,7 @@
 	let totalMemes = $state(0);       // the whole collection, for the stats
 	let resultCount = $state(0);      // matching the current filter + search
 	let pendingCount = $state(0);
+	let brokenCount = $state(0);
 	let monthCount = $state(0);       // added since the first of this month
 	let reviewedCount = $derived(totalMemes - pendingCount);
 
@@ -125,6 +126,7 @@
 			resultCount = Array.isArray(res) ? items.length : res.total || 0;
 			totalMemes = stats.total || 0;
 			pendingCount = stats.pending || 0;
+			brokenCount = stats.broken || 0;
 			monthCount = stats.since_count || 0;
 
 			const mapped = items.map((m) => ({ ...m, embed: detectEmbed(m.url) }));
@@ -420,6 +422,13 @@
 			<div class="eyebrow" style="font-size:0.62rem">Este mes</div>
 			<div class="stat-num" style="color:var(--coral)">{monthCount}</div>
 		</div>
+		{#if brokenCount > 0}
+			<div class="glass stat-card">
+				<div class="eyebrow" style="font-size:0.62rem">Rotos</div>
+				<div class="stat-num" style="color:var(--text-muted)">{brokenCount}</div>
+				<div class="stat-sub">no se pudieron descargar</div>
+			</div>
+		{/if}
 	</div>
 
 	<!-- ── Import modal ──────────────────────────────────────────────── -->

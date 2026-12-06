@@ -36,6 +36,29 @@
 
 	// Timer
 	let elapsed = $state('00:00');
+	// The wall clock, next to the running time: a review goes long and the
+	// question in the room is always "¿qué hora es?".
+	let clockNow = $state('');
+	$effect(() => {
+		const tick = () => {
+			clockNow = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+		};
+		tick();
+		const id = setInterval(tick, 1000);
+		return () => clearInterval(id);
+	});
+
+	// How long a finished review ran.  Sessions that ended before finished_at
+	// existed have no end recorded, and inventing one from the last vote would
+	// be a number we made up, so they say nothing.
+	function formatDuration(from, to) {
+		if (!from || !to) return null;
+		const secs = Math.round((new Date(to) - new Date(from)) / 1000);
+		if (!(secs >= 0)) return null;
+		const h = Math.floor(secs / 3600);
+		const m = Math.floor((secs % 3600) / 60);
+		return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`;
+	}
 	let timerInterval = $state(null);
 
 	// Ready system (PENDING state)
@@ -1260,6 +1283,8 @@
 							{#if session.status === 'active'}
 								<span class="mono tabular sh-timer">⏱ {elapsed}</span>
 								<span class="sh-sep">·</span>
+								<span class="mono tabular sh-clock">🕐 {clockNow}</span>
+								<span class="sh-sep">·</span>
 							{/if}
 							{#each session.participants as p, i}
 								{@const pbs = playbackStates[p.id]}
@@ -1475,6 +1500,8 @@
 							</div>
 							<div class="pres-meta">
 								<span class="mono tabular">⏱ {elapsed}</span>
+								<span class="pres-sep">·</span>
+								<span class="mono tabular">🕐 {clockNow}</span>
 								<span class="pres-sep">·</span>
 								<span class="mono tabular">{currentIndex + 1} / {session.session_memes.length}</span>
 								<span class="pres-sep">·</span>
@@ -1892,6 +1919,12 @@
 							<div class="rv-stat-num">{session.participants.length}</div>
 							<div class="rv-stat-label">participantes</div>
 						</div>
+						{#if formatDuration(session.started_at, session.finished_at)}
+							<div class="rv-stat">
+								<div class="rv-stat-num">{formatDuration(session.started_at, session.finished_at)}</div>
+								<div class="rv-stat-label">duración ⏱</div>
+							</div>
+						{/if}
 						<div>
 							<div class="rv-eyebrow" style="font-size:0.6rem;margin-bottom:0.4rem">Crew</div>
 							<div style="display:inline-flex">
@@ -4783,6 +4816,7 @@
 	}
 	.loop-active { color: var(--teal) !important; border-color: rgba(94,227,210,0.4) !important; }
 	.hud-next-auto { opacity: 0.75; }
+	.sh-clock { color: var(--text-muted); }
 
 	.audio-panel {
 		display: flex;

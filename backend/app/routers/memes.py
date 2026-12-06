@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session as DBSession
 
 from app.auth import get_current_user
 from app.database import get_db
-from app.models import Meme, MediaCache, User, Vote, SuperFavorite, Session, SessionMeme, SessionUser
+from app.models import Meme, MediaCache, MediaStatus, User, Vote, SuperFavorite, Session, SessionMeme, SessionUser
 from app.schemas import DeadCheckRequest, DeadCheckResponse, MemeBatchCreate, MemeBatchResult, MemeCreate, MemeList, MemeOut, MemeStats
 from app.thumbnails import batch_embed_thumbnails
 from app.urlnorm import canonical_url
@@ -271,11 +271,23 @@ def my_meme_stats(
     total = mine.scalar() or 0
     pending = mine.filter(Meme.reviewed_at.is_(None)).scalar() or 0
     since_count = (mine.filter(Meme.created_at >= since).scalar() or 0) if since else 0
+    # Unreviewed, but the download failed, so no session will pick them up and
+    # nobody will ever review them.  Counted on their own: left inside
+    # `pending` they would be a number that can only go up.
+    failed_meme_ids = (
+        db.query(MediaCache.meme_id)
+        .filter(MediaCache.status == MediaStatus.FAILED.value)
+        .scalar_subquery()
+    )
+    broken = (
+        mine.filter(Meme.reviewed_at.is_(None), Meme.id.in_(failed_meme_ids)).scalar() or 0
+    )
     return MemeStats(
         total=total,
         pending=pending,
         reviewed=total - pending,
         since_count=since_count,
+        broken=broken,
     )
 
 

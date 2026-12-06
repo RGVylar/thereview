@@ -84,6 +84,11 @@ class Session(Base):
     started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, default=None
     )
+    # Stamped by /finish.  With started_at it is how long the review ran,
+    # which is the one thing nobody could tell you afterwards.
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
     meme_limit: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     mix_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="shuffle")
     advance_mode: Mapped[str] = mapped_column(String(20), nullable=False, server_default="vote", default="vote")

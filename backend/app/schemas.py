@@ -56,6 +56,10 @@ class MemeStats(BaseModel):
     pending: int
     reviewed: int
     since_count: int = 0   # added at or after the `since` the caller asked about
+    # Unreviewed, but the download failed, so no session will ever pick them
+    # up.  Counted apart from `pending` or they would sit in that number for
+    # good, waiting for a review that cannot happen.
+    broken: int = 0
 
 
 class MemeList(BaseModel):
@@ -115,6 +119,7 @@ class SessionOut(BaseModel):
     created_by: int
     created_at: datetime
     started_at: datetime | None = None
+    finished_at: datetime | None = None
     meme_limit: int | None = None
     mix_mode: str = "shuffle"
     advance_mode: str = "vote"
@@ -132,6 +137,7 @@ class SessionDetail(BaseModel):
     created_by: int
     created_at: datetime
     started_at: datetime | None = None
+    finished_at: datetime | None = None
     meme_limit: int | None = None
     mix_mode: str = "shuffle"
     advance_mode: str = "vote"
