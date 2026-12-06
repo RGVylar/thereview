@@ -90,7 +90,10 @@
 	// Managed by the localVideoSync Svelte action.
 	let localVideoEl = null;
 	let localVideoMuted = $state(false);
-	let localVideoLoop = $state(false);
+	// On by default: a meme is a few seconds long and you are looking at it
+	// while you argue about the score, so one pass and a frozen last frame is
+	// never what anyone wants.
+	let localVideoLoop = $state(true);
 
 	/**
 	 * Svelte action for local <video> elements (served from our own backend).
@@ -157,11 +160,32 @@
 			}
 		}
 
+		// Looping by hand instead of with the loop attribute, which is why it
+		// was dropped when this sync arrived: the wrap back to zero fires
+		// 'seeked' like any other seek, so whoever wrapped first broadcast a
+		// seek to 0 and yanked everyone else back with them.  Two videos never
+		// wrap on the same millisecond, so that happened on every pass.
+		//
+		// With the attribute off, 'ended' fires, we restart under `suppressed`
+		// and nothing goes out.  Both sides started together and each wraps on
+		// its own, which keeps them together without anyone dragging anyone.
+		// Reading localVideoLoop here, when the video ends, is also what makes
+		// the toggle outlive the meme: nothing has to be re-applied to the next
+		// <video> element.
+		const onEnded = () => {
+			if (!localVideoLoop) return;
+			suppressed = true;
+			node.currentTime = 0;
+			node.play().catch(() => {});
+			setTimeout(() => { suppressed = false; }, 300);
+		};
+
 		const onPlay        = () => { setupAudio(); sendPlayback('play'); };
 		const onPause       = () => sendPlayback('pause');
 		const onSeeked      = () => sendPlayback('seek');
 		const onVolumeChange = () => sendMuteState();
 
+		node.addEventListener('ended',        onEnded);
 		node.addEventListener('play',         onPlay);
 		node.addEventListener('pause',        onPause);
 		node.addEventListener('seeked',       onSeeked);
@@ -195,6 +219,7 @@
 
 		return {
 			destroy() {
+				node.removeEventListener('ended',        onEnded);
 				node.removeEventListener('play',         onPlay);
 				node.removeEventListener('pause',        onPause);
 				node.removeEventListener('seeked',       onSeeked);
@@ -1447,7 +1472,7 @@
 									<button class="btn-icon btn-glass hud-icon-btn" class:hud-muted={localVideoMuted} onclick={() => { if (localVideoEl) { localVideoEl.muted = !localVideoEl.muted; } }}>
 										{localVideoMuted ? '🔇' : '🔊'}
 									</button>
-									<button class="btn-icon btn-glass hud-icon-btn" class:loop-active={localVideoLoop} title={localVideoLoop ? 'Loop ON' : 'Loop OFF'} onclick={() => { localVideoLoop = !localVideoLoop; if (localVideoEl) localVideoEl.loop = localVideoLoop; }}>
+									<button class="btn-icon btn-glass hud-icon-btn" class:loop-active={localVideoLoop} title={localVideoLoop ? 'Loop ON' : 'Loop OFF'} onclick={() => { localVideoLoop = !localVideoLoop; }}>
 										🔁
 									</button>
 								</div>
