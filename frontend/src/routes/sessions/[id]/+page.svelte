@@ -94,6 +94,40 @@
 	// while you argue about the score, so one pass and a frozen last frame is
 	// never what anyone wants.
 	let localVideoLoop = $state(true);
+	// Playback level for local <video>, 0..1.  Deliberately local: it is how
+	// loud this meme is in your room, not something to push on everybody else,
+	// unlike mute, which is part of the synced playback state.
+	let localVideoVolume = $state(1);
+	let localVideoGain = null;   // GainNode, once the Web Audio graph is up
+	let volumeRestored = false;
+
+	function restoreVolume() {
+		if (volumeRestored) return;
+		volumeRestored = true;
+		try {
+			const raw = localStorage.getItem('tr_volume');
+			const v = raw === null ? NaN : parseFloat(raw);
+			if (v >= 0 && v <= 1) localVideoVolume = v;
+		} catch {}
+	}
+
+	// The compressor flattens loudness, so the level belongs after it: once the
+	// graph is up the gain node carries it and the element sits at 1.  Before
+	// the first play there is no graph yet, so the element carries it instead.
+	function applyVolume() {
+		if (localVideoGain) {
+			localVideoGain.gain.value = localVideoVolume;
+			if (localVideoEl && localVideoEl.volume !== 1) localVideoEl.volume = 1;
+		} else if (localVideoEl) {
+			localVideoEl.volume = localVideoVolume;
+		}
+	}
+
+	function setVolume(v) {
+		localVideoVolume = v;
+		try { localStorage.setItem('tr_volume', String(v)); } catch {}
+		applyVolume();
+	}
 
 	/**
 	 * Svelte action for local <video> elements (served from our own backend).
@@ -104,6 +138,9 @@
 	 */
 	function localVideoSync(node) {
 		localVideoEl = node;
+		localVideoGain = null;   // this element has no graph yet
+		restoreVolume();
+		node.volume = localVideoVolume;
 		let suppressed = false; // true while we are applying a remote command
 		let audioSetup = false;
 		let audioCtx = null;
@@ -121,8 +158,13 @@
 				comp.ratio.value      = 12;
 				comp.attack.value     = 0.003;
 				comp.release.value    = 0.25;
+				const gain = audioCtx.createGain();
+				gain.gain.value = localVideoVolume;
 				src.connect(comp);
-				comp.connect(audioCtx.destination);
+				comp.connect(gain);
+				gain.connect(audioCtx.destination);
+				localVideoGain = gain;
+				node.volume = 1;   // the gain node owns the level from here on
 				audioCtx.resume().catch(() => {});
 			} catch { /* Web Audio not available */ }
 		}
@@ -152,9 +194,17 @@
 			}
 		}
 
+		// 'volumechange' fires for the volume slider too, and the level is a
+		// local setting, so compare against the last state we saw and let only
+		// a real mute/unmute reach the room.  The last state is refreshed even
+		// while suppressed, or a remote mute would make the next local unmute
+		// look like no change at all and never go out.
+		let lastMuted = node.muted;
 		function sendMuteState() {
-			if (suppressed) return;
+			const wasMuted = lastMuted;
+			lastMuted = node.muted;
 			localVideoMuted = node.muted;
+			if (suppressed || node.muted === wasMuted) return;
 			if (ws?.readyState === WebSocket.OPEN) {
 				ws.send(JSON.stringify({ type: 'playback', action: node.muted ? 'mute' : 'unmute' }));
 			}
@@ -226,6 +276,7 @@
 				node.removeEventListener('volumechange', onVolumeChange);
 				delete node._applyRemote;
 				if (localVideoEl === node) localVideoEl = null;
+				localVideoGain = null;
 				localVideoMuted = false;
 				if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
 			}
@@ -325,6 +376,7 @@
 				if (msg.type === 'start') {
 					loadSession();
 				} else if (msg.type === 'navigate') {
+					cancelAutoNext();
 					currentIndex = msg.index;
 					nextVoters = [];
 					playbackStates = {};
@@ -343,6 +395,7 @@
 						value: msg.value,
 						created_at: new Date().toISOString()
 					}];
+					maybeAutoNext(msg.meme_id);
 				} else if (msg.type === 'finish') {
 					loadSession();
 				} else if (msg.type === 'ready') {
@@ -740,17 +793,7 @@
 			if (ws && ws.readyState === WebSocket.OPEN) {
 				ws.send(JSON.stringify({ type: 'vote', meme_id: memeId, value }));
 			}
-			// Auto-skip if all participants voted and everyone is below 25%
-			const sm = session.session_memes[currentIndex];
-			if (sm?.meme.id === memeId) {
-				const total = session.session_memes.length;
-				const threshold = total * 0.25;
-				const memeVotes = votes.filter(v => v.meme_id === memeId);
-				const allVoted = session.participants.every(p => memeVotes.some(v => v.user_id === p.id));
-				if (allVoted && memeVotes.every(v => v.value < threshold)) {
-					setTimeout(() => next(), 600);
-				}
-			}
+			maybeAutoNext(memeId);
 		} catch (e) {
 			error = e.message;
 		}
@@ -781,8 +824,63 @@
 		return session.session_memes[currentIndex];
 	}
 
+	// ── Auto-advance once everyone has voted ─────────────────────────────────
+	// Waiting for both people to also press "Siguiente" stalled the review: the
+	// votes are in, nobody has anything left to say, and the room sits there.
+	// A vote is the signal, so the last vote moves everyone on.  Only the
+	// client casting that last vote schedules this and it broadcasts a
+	// navigate, so the room advances exactly once however many people watch.
+	const AUTO_NEXT_MS = 1800;  // long enough to read each other's scores
+	let autoNextTimer = null;
+	let autoNextMemeId = $state(null);  // the meme we are counting down on
+
+	function cancelAutoNext() {
+		if (autoNextTimer) clearTimeout(autoNextTimer);
+		autoNextTimer = null;
+		autoNextMemeId = null;
+	}
+
+	// Every client runs this, not just whoever voted last: two people can vote
+	// close enough together that neither has seen the other's vote when casting
+	// their own, and then nobody would start the countdown at all.  Several
+	// clients counting down is harmless because next() steps from the index
+	// each one is still showing, and the guard below drops any timer whose meme
+	// has already been left behind, so nobody skips a second meme.
+	function maybeAutoNext(memeId) {
+		if (!session?.session_memes?.length) return;
+		// Somebody reading the ranking while the others keep voting must not
+		// broadcast a navigate and drag the room off the meme they are on.
+		if (session.status !== 'active' || view !== 'presentation') return;
+		const sm = session.session_memes[currentIndex];
+		if (sm?.meme.id !== memeId) return;
+		const memeVotes = votes.filter(v => v.meme_id === memeId);
+		if (!session.participants.every(p => memeVotes.some(v => v.user_id === p.id))) return;
+		// Nobody rated it above 25%: cut it short instead of sitting on
+		// something the room already agreed is filler.
+		const flop = memeVotes.every(v => v.value < session.session_memes.length * 0.25);
+		scheduleAutoNext(memeId, flop ? 600 : AUTO_NEXT_MS);
+	}
+
+	function scheduleAutoNext(memeId, delay) {
+		if (autoNextMemeId === memeId) return;  // already counting down on this one
+		if (!session?.session_memes?.length) return;
+		// On the last meme there is nowhere to go: the ranking is a step someone
+		// takes on purpose, not something a vote should trigger.
+		if (currentIndex >= session.session_memes.length - 1) return;
+		cancelAutoNext();
+		autoNextMemeId = memeId;
+		autoNextTimer = setTimeout(() => {
+			autoNextTimer = null;
+			autoNextMemeId = null;
+			// Somebody may have navigated while the countdown ran.
+			if (session?.session_memes?.[currentIndex]?.meme.id !== memeId) return;
+			next();
+		}, delay);
+	}
+
 	function prev() {
 		if (currentIndex > 0) {
+			cancelAutoNext();
 			currentIndex--;
 			nextVoters = [];
 			playbackStates = {};
@@ -796,6 +894,7 @@
 
 	function next() {
 		if (currentIndex < session.session_memes.length - 1) {
+			cancelAutoNext();
 			currentIndex++;
 			nextVoters = [];
 			playbackStates = {};
@@ -1475,6 +1574,14 @@
 									<button class="btn-icon btn-glass hud-icon-btn" class:loop-active={localVideoLoop} title={localVideoLoop ? 'Loop ON' : 'Loop OFF'} onclick={() => { localVideoLoop = !localVideoLoop; }}>
 										🔁
 									</button>
+									<input
+										class="vol-slider"
+										type="range" min="0" max="1" step="0.05"
+										value={localVideoVolume}
+										aria-label="Volumen"
+										title="Volumen {Math.round(localVideoVolume * 100)}%"
+										oninput={(e) => setVolume(parseFloat(e.currentTarget.value))}
+									/>
 								</div>
 							{/if}
 							<div class="sl-fun-row">
@@ -1489,7 +1596,9 @@
 								{#if currentIndex === session.session_memes.length - 1}
 									<button class="btn-glass sl-nav-btn" onclick={showRanking}>📊 Ranking</button>
 								{:else}
-									<button class="btn-primary sl-nav-btn" class:hud-next-ready={nextVoters.includes(myId)} onclick={voteNext}>Siguiente ›</button>
+									<button class="btn-primary sl-nav-btn" class:hud-next-ready={nextVoters.includes(myId)} class:hud-next-auto={autoNextMemeId === sm.meme.id} onclick={voteNext}>
+										{autoNextMemeId === sm.meme.id ? 'Pasando…' : 'Siguiente ›'}
+									</button>
 								{/if}
 							</div>
 						</div>
@@ -4660,6 +4769,36 @@
 	}
 	.hud-muted { color: var(--coral) !important; }
 	.loop-active { color: var(--teal) !important; border-color: rgba(94,227,210,0.4) !important; }
+	.hud-next-auto { opacity: 0.75; }
+
+	.vol-slider {
+		-webkit-appearance: none;
+		appearance: none;
+		width: 72px;
+		height: 4px;
+		align-self: center;
+		border-radius: 999px;
+		background: rgba(255,255,255,0.18);
+		cursor: pointer;
+	}
+	.vol-slider::-webkit-slider-thumb {
+		-webkit-appearance: none;
+		appearance: none;
+		width: 12px;
+		height: 12px;
+		border-radius: 50%;
+		background: var(--teal);
+		border: none;
+		cursor: pointer;
+	}
+	.vol-slider::-moz-range-thumb {
+		width: 12px;
+		height: 12px;
+		border-radius: 50%;
+		background: var(--teal);
+		border: none;
+		cursor: pointer;
+	}
 	.hud-fun-row {
 		display: flex;
 		gap: 0.25rem;
